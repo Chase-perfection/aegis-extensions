@@ -1223,6 +1223,92 @@ runtime instead of two. Setting a start command on a host that runs no process
 is `runtime_disabled`; clearing one is always allowed and turns the project back
 into a static site.
 
+## Certificates, and what expires when
+
+A site served over TLS uses either a certificate the operator named or one Aegis
+generated. Only the generated ones are maintained.
+
+| What | Valid for | Renewed |
+|---|---|---|
+| Site certificate Aegis generated | 825 days (`VALID_DAYS`, the longest Apple platforms accept) | 30 days before the end, or as soon as its signer is replaced |
+| Tenant authority Aegis generated | 3650 days (`CA_DAYS`) | Successor made 2 years before the end, promoted 1 year before |
+| Certificate the operator named | Whatever it says | Never |
+
+**A certificate the operator named is never touched.** `ensureFor` returns on
+`named && t.generated !== true`, and `certMaintenance.usesGenerated` requires
+`generated === true`, so the sweep skips the project entirely. When such a
+certificate expires the site keeps serving it, the browser refuses the page, and
+nothing in Aegis reports it. Renewing it is the operator's job, on whatever
+schedule the issuer set.
+
+### The sweep
+
+`certMaintenance.startCertMaintenance` runs one pass 60 seconds after boot and
+every 12 hours after that. For each tenant that has a generated certificate, or
+has distribution on, it:
+
+1. lets the authority rotate (`selfSignedCert.maintainCa`);
+2. restarts every site whose certificate `needsRenewal` rejects, which makes a
+   new one on the way up;
+3. publishes the trust bundle, when distribution is on.
+
+A second timer every 5 minutes (`checkPending`) records the outcome of a group
+policy task still queued. Both timers are `unref`ed, so neither holds the
+process open.
+
+`needsRenewal` answers yes on four counts: the file is missing, it is
+unreadable, it has under 30 days left (`RENEW_BEFORE_MS`), or it was not signed
+by the current authority. The last one is what carries a rotation down to the
+sites: the leaf is still valid by date and is still made again.
+
+Two things defeat this. A backend stopped for more than 30 days before an expiry
+date lets the certificate lapse, and the first sweep after the next boot repairs
+it 60 seconds in. A wrong clock on the host moves every comparison above, in
+either direction.
+
+### Rotating the authority
+
+Three steps, timed so that no machine meets a certificate it does not trust:
+
+1. Two years before the end (`CA_PREPARE_BEFORE_MS`), a successor is made
+   (`next.crt`) and published beside the current one.
+2. One year before the end (`CA_RENEW_BEFORE_MS`), once that successor has been
+   in the published bundle for `MIN_OVERLAP_MS` (30 days), it becomes the
+   authority. The old one is kept as `previous.crt` and stays in the bundle for
+   `PREVIOUS_KEEP_MS` (30 days). With under 30 days left the promotion happens
+   whether or not the successor was ever confirmed, because an expired authority
+   is worse than an untrusted one.
+3. An authority that is missing, unreadable or expired is replaced on the spot,
+   and the bundle carries the replacement.
+
+The page's two buttons force the first step and the second through
+`action: 'prepare'` and `action: 'switch'`. `'switch'` with no successor answers
+`error: 'no_next'`.
+
+### What reaches the group policy, and what does not
+
+The GPO `SEC-TrustedRoot-DeployCA` holds authorities. It never holds a site
+certificate. A site certificate made again is signed by the same authority, so
+the bundle is unchanged, `sameSet` matches what was last published, and
+`caDistribution.publish` sends nothing.
+
+A publish happens when:
+
+- the authority was created, a successor was prepared, or one was promoted,
+  which `certMaintenance` passes as `force`;
+- `REPUBLISH_MS` (7 days) has passed since the last confirmed publish, which
+  repairs a GPO somebody edited by hand;
+- a thumbprint left the bundle. It goes into `forget`, and the task removes it
+  from the machines.
+
+One task at a time: `publish` returns without sending while `lastStatus` is
+`queued`.
+
+The record `certs/ca/distribution.json` remembers when each authority was first
+confirmed in the GPO, and `overlapSince` reads it back for the rotation. While
+distribution is off the overlap counts from when the successor was made instead.
+Turning distribution off leaves the GPO as it is.
+
 ## Preview deployments
 
 Another branch of the same repository, deployed alongside the live one. A
