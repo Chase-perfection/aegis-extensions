@@ -5330,7 +5330,8 @@
         'no_index', 'not_a_site', 'no_root_dir', 'bad_root_dir', 'unsafe_symlink', 'bad_site_config',
         'bad_deploy_manifest',
         'no_free_port', 'deploy_failed', 'build_failed', 'build_account_unconfigured', 'sandbox_unavailable',
-        'tool_missing', 'runtime_missing', 'needs_dependencies', 'github_auth_failed', 'github_unreachable', 'busy', 'branch_gone'
+        'tool_missing', 'runtime_missing', 'needs_dependencies', 'migration_failed', 'migrations_unsupported',
+        'github_auth_failed', 'github_unreachable', 'busy', 'branch_gone'
     ];
 
     var refusalsPainted = false;
