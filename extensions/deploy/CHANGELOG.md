@@ -2,6 +2,17 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## 0.2.21
+
+- A repository written on Linux or macOS deploys even when it holds a file
+  Windows cannot store: a name ending in a dot or a space, a device name such
+  as `CON.txt`, a forbidden character. Those paths are left out of the clone and
+  the console names them. One such file used to fail the whole deployment.
+- The Refusal states tab lists `migration_failed` and `migrations_unsupported`.
+- `ADDING-A-SITE.md` and `DEPLOY-CONTRACT.md` describe the host preconditions as
+  they are now (git from the store drawer, host setup, generated HTTPS) and list
+  every refusal code the backend returns.
+
 ## 0.2.20
 
 - The tenant's authority rotates by itself. Two years before its end a
