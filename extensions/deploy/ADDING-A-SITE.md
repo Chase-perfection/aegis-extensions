@@ -8,7 +8,15 @@ where it stops. The full operator contract, every refusal and its fix, is
 
 Deploy needs a git branch and somewhere to serve from. You give it a repository
 URL and a branch. If the repository already contains the files to serve, that
-is all it needs. If it has to build them, you add an install command, a build
+is all it needs. Files Windows cannot store (a name ending in a dot, `CON.txt`)
+are left out of the clone and named in the console, so a repository written on
+Linux or macOS deploys anyway.
+
+Before the first site, once per host: install Deploy from the store and restart
+the Aegis service, then let the store drawer install git if it is missing. A
+project with an install, build or start command also needs **Finish setup on
+this host** on the Deploy card, then one more restart. The full list is
+**Preconditions on the Aegis host** in the contract. If it has to build them, you add an install command, a build
 command, and the directory the build writes into.
 
 Aegis allocates a port at creation and never moves it, so the URL you hand out
@@ -33,8 +41,8 @@ the version that was serving keeps serving while you decide.
 
 Optional, in rough order of how often you will want it: environment variables,
 encrypted at rest; a hostname so the site answers by name through one shared
-listener; a TLS certificate, given as paths so a renewal is picked up by a
-restart; a `vercel.json` for redirects, rewrites, headers and a single-page
+listener; HTTPS, with a certificate Aegis generates and signs with the
+tenant's own authority, or your own given as paths; a `vercel.json` for redirects, rewrites, headers and a single-page
 fallback; a login form backed by your directory, which keeps its own failed
 attempts under the domain's lockout threshold; a SQLite file and a migrations
 directory.
@@ -66,8 +74,11 @@ and rollback move the pointer.
 
 The application knows who is reading it. Behind the directory login, the proxy
 sets `X-Aegis-User`, `X-Aegis-Name` and `X-Aegis-Groups`, percent-encoded,
-stripped of anything the client sent under those names. An application with
-roles of its own does not have to put a second login in front of the first.
+stripped of anything the client sent under those names, plus `X-Aegis-Admin`
+(`1` for the site administrator) and `X-Aegis-Resources` (the
+`aegis.access.json` resources the person holds). An application with roles of
+its own does not have to put a second login in front of the first, and reads
+these headers rather than asking `/__aegis/whoami` from its server side.
 
 Deploy sets itself up. Installing the extension creates the sandbox accounts
 and their rules and works out which subnets to deny by looking at the
@@ -150,13 +161,20 @@ a phishing target that Kerberos removes by construction. An application that
 needs silent sign-on keeps IIS or another Kerberos front end. If your users
 expect it, Deploy's grid is not the answer.
 
-A protected site is served over HTTPS only. Aegis refuses to protect a site
-that has no TLS (turn HTTPS on first, or give the site a host name served by the
-HTTPS host router), refuses to turn TLS off under a protected site, and answers
-503 on a plain connection to a protected site, so a password and a session
-cookie never cross the network in clear. A site that was protected before this
-rule and has no TLS is not changed for you: it stays closed until you turn TLS
-on.
+A protected site is served over HTTPS only, and you no longer bring the
+certificate. Protecting a site, or ticking HTTPS with no file named, makes Aegis
+generate one for the host's names and addresses, signed by one authority per
+tenant, renewed 30 days before it ends. Aegis refuses to turn TLS off under a
+protected site and answers 503 on a plain connection to one, so a password and a
+session cookie never cross the network in clear. A protected site left without
+TLS by an older version gets its certificate at the next service start.
+
+Browsers warn until client machines trust the tenant's authority. Either
+download it from the HTTPS block and deploy it yourself, or turn on **Trust on
+domain computers**: Aegis keeps the GPO `SEC-TrustedRoot-DeployCA` holding
+exactly the authorities to trust, through the agent of a domain controller, and
+rotates the authority on its own. That GPO needs an Aegis release that provides
+it. A certificate you name under "Use my own certificate" is never replaced.
 
 Sessions live in memory, so a backend restart logs everyone out of every
 protected site. A session ends eight hours after login, or after thirty minutes

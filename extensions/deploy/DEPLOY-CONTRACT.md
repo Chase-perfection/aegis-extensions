@@ -33,9 +33,14 @@ still only cloned and served, exactly as before.
 | Requirement | How to satisfy it |
 |---|---|
 | `AEGIS_DEPLOY_ENABLED=1` | Written for you, by the install. `lib/hostOptIn.grant` writes it into the Aegis service's own environment when you install Deploy from the store, and it applies from the next service restart. There is no option to tick and no flag to pass: choosing to install the extension is the permission. `Aegis-Setup.exe` grants nothing here, and re-running it changes nothing: it stages `backend`, `frontend`, `scripts` and `shield`, and no extensions at all. Not `setx` either: the SCM caches a service's environment at boot, so `setx /M` plus a service restart does not reach the backend. `start-dashboard.ps1` sets it to `1` for its own window and needs nothing from you, because that script already refuses to run unelevated: export `AEGIS_DEPLOY_ENABLED=0` in the shell first to keep Deploy off there |
-| Deploy module enabled for the tenant | Extension store, Deploy card |
+| Aegis 1.0.5 or later | `minAppVersion` in `store.json`. The GPO that distributes the tenant's authority also needs the release that brings `trustedRoot`; without it the HTTPS block says so and rotation still runs, unpublished |
+| Deploy module enabled for the tenant | Extension store, Deploy card. Until the service has the flag above, every route answers `deploy_not_enabled` |
 | Caller is a tenant admin | `requireRole('admin')` guards every mutating route |
-| `git` on the PATH | `git --version` |
+| `git` installed for all users | The store drawer on the Deploy card installs it from a pinned installer when it is missing. A copy in one user's profile is invisible to the service |
+| `pwsh` on the service's PATH | Builds and the host setup run through it; `tool_missing` names it when it cannot start |
+| For an install or build command: the build sandbox accounts | **Finish setup on this host** on the Deploy card creates them, then restart the Aegis service. Without them the project is refused with `build_account_unconfigured` |
+| For a start command: application processes allowed, and Python or Node for all users | The same **Finish setup on this host** creates the runtime accounts; the store drawer installs Python or Node. See **Projects served by a process** |
+| For a protected site: HTTPS | Nothing to provide since 0.2.18. Protecting a site makes Aegis generate a certificate signed by the tenant's own authority. See **Certificates, and what expires when** |
 | Outbound HTTPS to github.com | No inbound access is needed |
 | A free port from 3081 up | `AEGIS_SITES_PORT_BASE` moves the range, 100 ports wide |
 | Reachable from other machines | `AEGIS_DEPLOY_FIREWALL=1`, written for you by **Finish setup on this host** on the Deploy card, and the service running elevated. Without it a site binds `0.0.0.0` and answers on the machine itself, while the packets from anywhere else are dropped before they reach it, which a browser reports as a timeout rather than as a refusal. See **Reaching a site from another machine** |
@@ -131,7 +136,12 @@ account.
 2. Finds the installation that can see the repository, or falls back to
    anonymous access.
 3. Reads the default branch when you gave no branch.
-4. `git clone --depth 1 --single-branch --branch <branch>` into a staging folder.
+4. `git clone --no-checkout --depth 1 --single-branch --branch <branch>` into a
+   staging folder, then checks out every path except the ones Windows cannot
+   store: a name ending in a dot or a space, a device name such as `CON.txt`, a
+   forbidden character. The console names the first ten skipped paths and
+   counts the rest. A repository
+   written on Linux or macOS no longer fails on a file no site here could use.
 5. Picks the served directory: the clone root, or the subfolder you named.
 6. Runs the acceptance test below. A refusal stops here, and the previous version
    of the site keeps serving.
@@ -232,6 +242,11 @@ no index in any folder.
 | `not_a_site` | The branch holds no site and no source to build | Give a start command if it is an application |
 | `no_root_dir` | That subfolder is not in this branch | Check the path, case included |
 | `bad_root_dir` | The subfolder path leaves the repository | Use a path inside the repository |
+| `unsafe_symlink` | A symlink or junction in what would be served | Remove it from the branch or the build output |
+| `bad_hostname` | The host name given is not one Aegis will serve | Give a DNS name, letters, digits and dashes |
+| `bad_db_file` | The database file is not a plain file name with a database extension | Use a name such as `app.db`, no folder |
+| `bad_migrations_dir` | The migrations folder leaves the repository or starts with a dot | Use a relative path inside the repository |
+| `deploy_not_enabled` | The service runs without `AEGIS_DEPLOY_ENABLED=1` | Restart the Aegis service once after installing Deploy |
 | `no_free_port` | All 100 site ports are taken | Delete a project or move the range |
 | `id_unavailable` | Ninety-nine projects already share the name this one derives | Give the project a different name |
 | `unknown_project` | The project was removed while the page was open | Reload the page |
@@ -239,8 +254,12 @@ no index in any folder.
 | `deploy_failed` | The clone itself failed, meaning git exited non-zero | Check the branch exists and github.com is reachable |
 | `build_failed` | The install or build command exited non-zero | Read its output in the build console |
 | `needs_dependencies` | The site has a start command, declares packages (`requirements.txt` near the script, `package.json` dependencies) and has no install command | Answer Yes to the question on the project page, or set an install command in Settings or `aegis.deploy.json` |
-| `build_account_unconfigured` | The sandbox accounts were never created on this host | Run `backend/build/setup/Create-BuildAccounts.ps1`, or drop the build command |
+| `build_account_unconfigured` | The sandbox accounts were never created on this host | **Finish setup on this host** on the Deploy card, then restart the Aegis service; or drop the install and build commands |
+| `sandbox_unavailable` | Every build account is out of service, or one could not be given its workspace | Run the Deploy host setup again; the console names the account and the reason |
 | `tool_missing` | git or pwsh could not be started | Put both on the PATH of the account Aegis runs as, SYSTEM on an installed host |
+| `runtime_missing` | The install or build command needs Python or Node and it is not installed for all users | The store drawer on the Deploy card, **Install what is missing** |
+| `migration_failed` | A migration in that branch was refused, or a Postgres project lost its Postgres migrations | Read the console; the version that was serving has been put back |
+| `migrations_unsupported` | The branch carries Postgres migrations and this Aegis cannot reach a Postgres database | Update Aegis on this host, or take the migrations out of the branch |
 | `github_auth_failed` | GitHub refused the App credentials | Reconnect the App, or check it is still installed on the repository |
 | `busy` | A deployment of this project is already running | Wait for it, or cancel it from its console |
 | `github_unreachable` | Aegis could not reach github.com | Check outbound HTTPS from the host |

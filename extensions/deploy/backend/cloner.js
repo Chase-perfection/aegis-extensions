@@ -100,6 +100,74 @@ function redact(text) {
 }
 
 /**
+ * Whether Windows refuses to store this repository path.
+ *
+ * The same rules Git for Windows applies before a checkout, per path segment:
+ * a forbidden character, a name ending in a dot or a space, or a device name
+ * (`CON`, `NUL`, `COM1`...) with or without an extension. A repository written
+ * on Linux or macOS can hold any of these, and one such file used to stop the
+ * whole deployment.
+ */
+const WIN_BAD_CHAR_RE = /[<>:"\\|?*\x00-\x1f]/;
+const WIN_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)$/i;
+
+function windowsRefuses(repoPath) {
+    return String(repoPath).split('/').some((part) =>
+        WIN_BAD_CHAR_RE.test(part) ||
+        /[. ]$/.test(part) ||
+        WIN_DEVICE_RE.test(part.split('.')[0].replace(/ +$/, '')));
+}
+
+/** How many skipped paths the console names before it summarises the rest. */
+const SKIPPED_SHOWN = 10;
+
+/**
+ * Clones `branch` into `staging`, leaving out the paths Windows cannot store.
+ *
+ * A plain `git clone` checks the tree out in one go, and a single file named
+ * `notes.` or `CON.txt` fails that checkout for every file. So the clone runs
+ * with `--no-checkout`, the tree is listed, and the checkout excludes the paths
+ * `windowsRefuses` names. Those files could not exist on this disk anyway, so
+ * no site can need them here; the console says which ones were left out.
+ *
+ * The exclusions go through a pathspec file rather than the command line: the
+ * list has no upper bound and the Windows command line does.
+ */
+async function fetchBranch({ url, branch, staging, signal, say }) {
+    const streamed = { signal, onOutput: (text) => say.log(text) };
+    await run(gitExe(), ['clone', '--no-checkout', '--depth', '1', '--single-branch', '--branch', branch, url, staging],
+        streamed);
+
+    // A large tree lists past execFile's 1 MB default.
+    const listed = (await run(gitExe(), ['-C', staging, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'],
+        { signal, maxBuffer: 64 * 1024 * 1024 })).split('\0').filter(Boolean);
+    const skipped = process.platform === 'win32' ? listed.filter(windowsRefuses) : [];
+
+    if (skipped.length) {
+        const shown = skipped.slice(0, SKIPPED_SHOWN).join(', ');
+        const more = skipped.length > SKIPPED_SHOWN ? ` and ${skipped.length - SKIPPED_SHOWN} more` : '';
+        say.log(`left out ${skipped.length} path(s) Windows cannot store `
+            + `(a name ending in a dot or a space, a device name, or a forbidden character): ${shown}${more}\n`);
+    }
+
+    // An empty branch has nothing to check out, and `.` matching nothing is an error.
+    if (listed.length > skipped.length) {
+        // Beside `staging` and not inside it: nothing written here may end up served.
+        const specs = path.join(path.dirname(staging), 'checkout.pathspec');
+        fs.writeFileSync(specs, ['.', ...skipped.map((p) => `:(exclude,literal)${p}`)].join('\0') + '\0');
+        try {
+            await run(gitExe(), ['-C', staging, 'checkout', 'HEAD', `--pathspec-from-file=${specs}`, '--pathspec-file-nul'],
+                streamed);
+        } finally {
+            fs.rmSync(specs, { force: true });
+        }
+    }
+
+    const head = (await run(gitExe(), ['-C', staging, 'rev-parse', 'HEAD'], { signal })).trim();
+    return { head, skipped };
+}
+
+/**
  * Refuses a tree this slice cannot honestly serve.
  *
  * Two refusals, and telling them apart is the whole point. `needs_build` means
@@ -314,10 +382,7 @@ async function cloneToCurrent(args) {
         // The command without the URL: the URL is where the token lives, and a
         // console the operator can screenshot is exactly where it must not be.
         say.stage('clone', 'running', `git clone --depth 1 --single-branch --branch ${branch}`);
-        await run(gitExe(), ['clone', '--depth', '1', '--single-branch', '--branch', branch, url, staging],
-            { signal, onOutput: (text) => say.log(text) });
-
-        const head = (await run(gitExe(), ['-C', staging, 'rev-parse', 'HEAD'], { signal })).trim();
+        const { head } = await fetchBranch({ url, branch, staging, signal, say });
         say.log(`HEAD ${head}`);
         say.stage('clone', 'done');
 
@@ -799,6 +864,6 @@ module.exports = {
     stageRelease, pointCurrent, resolveCurrent, findRelease, pruneReleases, isLink,
     cloneToCurrent, publish, promote, rollback, swapOnto,
     listReleases, adoptPrevious, releasesDir, RELEASES_KEPT,
-    assertServableAsIs, looksLikeSource, redact, gitExe,
+    assertServableAsIs, looksLikeSource, redact, gitExe, windowsRefuses, fetchBranch,
     probeSandbox, sandboxHealth: () => accountPool.defaultPool.health()
 };
