@@ -178,7 +178,13 @@
             deploy_perf_trend_tip: '$1 visitors over the last 7 days, $2 the 7 days before',
             deploy_perf_returning: '$1 returning',
             deploy_perf_journeys: '$1 journeys',
-            deploy_perf_up: '$1 up'
+            deploy_perf_up: '$1 up',
+            deploy_perf_goal_title: 'Visitor journey',
+            deploy_perf_goal_help: 'The page or call that means a visitor finished. End with * to match a prefix.',
+            deploy_perf_goal_method: 'Method',
+            deploy_perf_goal_path: 'Path',
+            deploy_perf_goal_bad: 'That is not a path. It starts with /, and * may only end it.',
+            deploy_perf_goal_saved: 'Saved. Journeys count from now on.'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -334,7 +340,13 @@
             deploy_perf_trend_tip: '$1 visiteurs sur les 7 derniers jours, $2 les 7 jours précédents',
             deploy_perf_returning: '$1 reviennent',
             deploy_perf_journeys: '$1 parcours',
-            deploy_perf_up: '$1 dispo'
+            deploy_perf_up: '$1 dispo',
+            deploy_perf_goal_title: 'Parcours visiteur',
+            deploy_perf_goal_help: 'La page ou l\'appel qui signifie qu\'un visiteur a terminé. Terminez par * pour accepter un préfixe.',
+            deploy_perf_goal_method: 'Méthode',
+            deploy_perf_goal_path: 'Chemin',
+            deploy_perf_goal_bad: 'Ce n\'est pas un chemin. Il commence par /, et * ne peut que le terminer.',
+            deploy_perf_goal_saved: 'Enregistré. Les parcours sont comptés à partir de maintenant.'
         }
     };
     (function mergeOwnStrings() {
@@ -3622,6 +3634,8 @@
             ssave.addEventListener('click', function () {
                 saveProjectSettings(project, fields, ssave, snote);
             });
+
+            goalSettings(wrap, project);
         }
 
         wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_nav_auth', 'Authentication')));
@@ -3726,6 +3740,82 @@
         row.appendChild(input);
         container.appendChild(row);
         return input;
+    }
+
+    /**
+     * The journey end step: the request that means a visitor finished what the
+     * site is for. Saved on its own button and sent alone, so it never resends
+     * the build fields above. An empty path clears it, and the card then shows
+     * no journeys.
+     */
+    function goalSettings(wrap, project) {
+        wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_perf_goal_title', 'Visitor journey')));
+        wrap.appendChild(el('p', 'dep-hint', tr('deploy_perf_goal_help',
+            'The page or call that means a visitor finished. End with * to match a prefix.')));
+
+        var form = el('div', 'dep-fields');
+        var mrow = el('label', 'dep-field');
+        mrow.setAttribute('for', 'deploy-goal-method');
+        mrow.appendChild(el('span', 'dep-label', tr('deploy_perf_goal_method', 'Method')));
+        var method = el('select', 'dep-input');
+        method.id = 'deploy-goal-method';
+        ['GET', 'POST'].forEach(function (m) {
+            var o = el('option', '', m);
+            o.value = m;
+            method.appendChild(o);
+        });
+        method.value = (project.goal && project.goal.method) || 'GET';
+        method.disabled = !isAdmin;
+        mrow.appendChild(method);
+        form.appendChild(mrow);
+        var path = settingsField(form, 'deploy-goal-path', tr('deploy_perf_goal_path', 'Path'),
+            project.goal ? project.goal.path : '');
+        path.placeholder = '/done';
+        wrap.appendChild(form);
+
+        var row = el('div', 'dep-branch-form');
+        var save = el('button', 'dep-btn dep-btn-small', tr('deploy_settings_save', 'Save'));
+        save.type = 'button';
+        save.id = 'deploy-goal-save';
+        save.disabled = !isAdmin;
+        row.appendChild(save);
+        wrap.appendChild(row);
+
+        var note = el('p', 'dep-note', '');
+        note.id = 'deploy-goal-note';
+        note.hidden = true;
+        wrap.appendChild(note);
+
+        save.addEventListener('click', function () {
+            var p = path.value.trim();
+            var goal = p ? { method: method.value, path: p } : null;
+            save.disabled = true;
+            note.hidden = false;
+            note.textContent = tr('deploy_auth_working', 'Saving.');
+            window.api('/api/deploy/projects/' + encodeURIComponent(project.id) + '/settings', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal: goal })
+            })
+                .then(function (r) { return readJson(r, 'settings'); })
+                .then(function (data) {
+                    save.disabled = !isAdmin;
+                    if (!(data && data.success)) {
+                        note.textContent = data && data.error === 'bad_goal'
+                            ? tr('deploy_perf_goal_bad', 'That is not a path. It starts with /, and * may only end it.')
+                            : settingsRefusal(data && data.error);
+                        return;
+                    }
+                    project.goal = goal;
+                    note.textContent = tr('deploy_perf_goal_saved', 'Saved. Journeys count from now on.');
+                })
+                .catch(function (e) {
+                    save.disabled = !isAdmin;
+                    note.textContent = tr('deploy_auth_unreachable',
+                        'Aegis did not answer. Check the backend is running, then reload this page.');
+                    console.error('[Deploy] goal failed:', e);
+                });
+        });
     }
 
     /** What the settings route refused, in the words the rest of the page uses. */
