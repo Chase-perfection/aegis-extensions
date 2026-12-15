@@ -254,7 +254,7 @@ async function copy({ client, reader, file, plan: p }) {
 
     // Reference rows a migration inserted give way to the file's. Children
     // first, so no delete trips over a row that still points at it.
-    for (const targetName of sequence.slice().reverse()) {
+    for (const targetName of sequence.toReversed()) {
         if (byTarget.get(targetName).seeded) await client.query(`DELETE FROM ${q(targetName)}`);
     }
 
@@ -356,7 +356,7 @@ async function carry({ client, reader, file, dir, sha, replace }) {
  * refuse the next attempt as `not_empty`, with no way out from the page.
  */
 async function empty({ client, targets }) {
-    for (const name of (targets || []).slice().reverse()) {
+    for (const name of (targets || []).toReversed()) {
         await client.query(`DELETE FROM ${q(name)}`);
     }
 }

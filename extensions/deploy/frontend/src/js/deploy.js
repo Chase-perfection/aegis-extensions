@@ -3419,7 +3419,7 @@
         wrap.appendChild(note);
         save.addEventListener('click', function () { saveHostname(project, field, save, note); });
         field.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && isAdmin) saveHostname(project, field, save, note);
+            if (e.key === 'Enter' && !e.isComposing && isAdmin) saveHostname(project, field, save, note);
         });
 
         var rows = el('div', 'dep-rows');
@@ -3506,7 +3506,7 @@
 
             bgo.addEventListener('click', function () { changeBranch(project, bin, bgo, bnote); });
             bin.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) changeBranch(project, bin, bgo, bnote);
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) changeBranch(project, bin, bgo, bnote);
             });
         }
 
@@ -3997,7 +3997,7 @@
 
         add.addEventListener('click', create);
         branchIn.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && isAdmin) create();
+            if (e.key === 'Enter' && !e.isComposing && isAdmin) create();
         });
 
         return block;
@@ -4056,7 +4056,7 @@
             });
             // The default first: it is the branch the operator means most of
             // the time, and scrolling past it to find it reads as an oversight.
-            var ordered = names.slice().sort(function (a, b) {
+            var ordered = names.toSorted(function (a, b) {
                 if (a === defaultBranch) return -1;
                 if (b === defaultBranch) return 1;
                 return 0;
@@ -4595,7 +4595,7 @@
 
         td.addEventListener('click', open);
         td.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') { ev.preventDefault(); open(); }
+            if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); open(); }
         });
     }
 
@@ -4928,7 +4928,7 @@
         // and behaving like one costs two listeners.
         [keyIn, valueIn].forEach(function (field) {
             field.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) saveVar();
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) saveVar();
             });
         });
 
@@ -5110,7 +5110,7 @@
         });
         [hostIn, portIn].forEach(function (field) {
             field.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) open.click();
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) open.click();
             });
         });
 
@@ -6593,7 +6593,7 @@
                 e.preventDefault();
                 var n = results.length;
                 highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
-            } else if (e.key === 'Enter') {
+            } else if (e.key === 'Enter' && !e.isComposing) {
                 // Only when a row is on offer. Enter in a field that is not
                 // offering anything belongs to whatever else is listening.
                 if (!list.hidden && active >= 0) {

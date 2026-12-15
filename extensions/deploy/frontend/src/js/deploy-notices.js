@@ -101,7 +101,7 @@
         always: ['deploy_notices_kind_always', 'deploy_notices_kind_always_hint']
     };
 
-    function copy(v) { return JSON.parse(JSON.stringify(v)); }
+    function copy(v) { return structuredClone(v); }
 
     /** The built-in sentence a field falls back to, for its placeholder. */
     function builtIn(project, trigger, field) {
