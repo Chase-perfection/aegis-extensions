@@ -168,7 +168,17 @@
             deploy_hostname_toast_off: 'Saved. $1 is kept for this site and starts answering once the shared listener is on: the steps are under Host name.',
             deploy_hostname_toast_on: 'Saved. $1 opens this site once a DNS record points it at this server.',
             deploy_hostname_toast_cleared: 'Name removed. The site answers on its port only.',
-            deploy_domains_name_waiting: '$1, not answering yet: shared listener off'
+            deploy_domains_name_waiting: '$1, not answering yet: shared listener off',
+            deploy_state_ok: 'Responding',
+            deploy_state_error: 'Erroring',
+            deploy_perf_verdict_active: 'Active',
+            deploy_perf_verdict_declining: 'Declining',
+            deploy_perf_verdict_unused: 'Unused',
+            deploy_perf_visitors_tip: 'Visitors over the last 7 days',
+            deploy_perf_trend_tip: '$1 visitors over the last 7 days, $2 the 7 days before',
+            deploy_perf_returning: '$1 returning',
+            deploy_perf_journeys: '$1 journeys',
+            deploy_perf_up: '$1 up'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -314,7 +324,17 @@
             deploy_hostname_toast_off: 'Enregistré. $1 est réservé à ce site et répondra dès que l\'écouteur partagé sera allumé : les étapes sont sous Nom d\'hôte.',
             deploy_hostname_toast_on: 'Enregistré. $1 ouvrira ce site dès qu\'un enregistrement DNS le fera pointer vers ce serveur.',
             deploy_hostname_toast_cleared: 'Nom retiré. Le site répond sur son port uniquement.',
-            deploy_domains_name_waiting: '$1, ne répond pas encore : écouteur partagé éteint'
+            deploy_domains_name_waiting: '$1, ne répond pas encore : écouteur partagé éteint',
+            deploy_state_ok: 'Répond',
+            deploy_state_error: 'En erreur',
+            deploy_perf_verdict_active: 'Actif',
+            deploy_perf_verdict_declining: 'En baisse',
+            deploy_perf_verdict_unused: 'Inutilisé',
+            deploy_perf_visitors_tip: 'Visiteurs des 7 derniers jours',
+            deploy_perf_trend_tip: '$1 visiteurs sur les 7 derniers jours, $2 les 7 jours précédents',
+            deploy_perf_returning: '$1 reviennent',
+            deploy_perf_journeys: '$1 parcours',
+            deploy_perf_up: '$1 dispo'
         }
     };
     (function mergeOwnStrings() {
@@ -547,6 +567,7 @@
      */
     var AG_KIND = {
         live: 'live', running: 'running', failed: 'error', down: 'error',
+        responding: 'live', erroring: 'error',
         idle: 'inactive', published: 'active', cancelled: 'stopped',
         pending: 'queued', done: 'active',
         ok: 'active', todo: 'update', blocked: 'error'
@@ -615,6 +636,9 @@
         // certificate of an HTTPS site could not be read. Saying Live here is
         // what sent an operator to debug a site that was never listening.
         if (p.lastSha && p.serving === false) return 'down';
+        // The minute probe, once it has run: whether the site answers, which
+        // is what Live never said. Before the first probe, Live as before.
+        if (p.lastSha && p.health) return p.health.ok ? 'responding' : 'erroring';
         if (p.lastSha) return 'live';
         if (p.lastError) return 'failed';
         return 'idle';
@@ -622,6 +646,8 @@
 
     function stateLabel(state) {
         if (state === 'live') return tr('deploy_state_live', 'Live');
+        if (state === 'responding') return tr('deploy_state_ok', 'Responding');
+        if (state === 'erroring') return tr('deploy_state_error', 'Erroring');
         if (state === 'running') return tr('deploy_state_building', 'Building');
         if (state === 'failed') return tr('deploy_state_failed', 'Failed');
         if (state === 'down') return tr('deploy_state_down', 'Port closed');
@@ -2087,7 +2113,12 @@
         body.appendChild(el('p', 'dep-card-repo',
             p.repoFullName + ' · ' + p.branch +
             (p.lastSha ? ' · ' + p.lastSha.slice(0, 8) : '')));
-        body.appendChild(el('p', 'dep-card-when', deployedLabel(p)));
+        var when = el('p', 'dep-card-when', '');
+        when.appendChild(el('span', '', deployedLabel(p)));
+        var verdict = verdictBadge(p.usage);
+        if (verdict) when.appendChild(verdict);
+        body.appendChild(when);
+        if (p.usage) body.appendChild(usageLine(p.usage));
 
         if (state === 'down') {
             body.appendChild(el('p', 'dep-card-error',
@@ -2279,6 +2310,72 @@
      * from a minute ago land", and a clock time makes the reader do the
      * subtraction themselves.
      */
+    /** A number as the page's language writes it, or a dash when there is none. */
+    function figure(n, suffix) {
+        if (n === null || n === undefined) return '-';
+        var lang = document.documentElement.lang || undefined;
+        return Number(n).toLocaleString(lang) + (suffix || '');
+    }
+
+    var TREND_PATHS = {
+        up: ['M3 17l6-6 4 4 8-8', 'M14 7h7v7'],
+        down: ['M3 7l6 6 4-4 8 8', 'M14 17h7v-7'],
+        flat: ['M3 12h18', 'M17 8l4 4-4 4']
+    };
+
+    /**
+     * Usefulness verdict beside the publish date. None for a site with less
+     * than a week of figures: a verdict on three days would be a guess.
+     */
+    function verdictBadge(usage) {
+        if (!usage || !usage.verdict || usage.verdict === 'new') return null;
+        var labels = {
+            active: tr('deploy_perf_verdict_active', 'Active'),
+            declining: tr('deploy_perf_verdict_declining', 'Declining'),
+            unused: tr('deploy_perf_verdict_unused', 'Unused')
+        };
+        return el('span', 'dep-card-verdict is-' + usage.verdict, labels[usage.verdict] || usage.verdict);
+    }
+
+    /**
+     * The card's usage line: visitors over seven days and the week-on-week
+     * arrow, the returning share, finished journeys when the project declares
+     * a goal, and availability. Every figure is computed on the server tick.
+     */
+    function usageLine(u) {
+        var line = el('p', 'dep-card-usage');
+        function seg(cls) {
+            var s = el('span', 'dep-card-usage-seg' + (cls ? ' ' + cls : ''), '');
+            line.appendChild(s);
+            return s;
+        }
+
+        var visitors = seg('');
+        visitors.title = tr('deploy_perf_visitors_tip', 'Visitors over the last 7 days');
+        visitors.appendChild(icon(['M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M4 21a8 8 0 0 1 16 0']));
+        visitors.appendChild(el('span', 'dep-card-visitors', figure(u.visitors7)));
+
+        var trend = seg('');
+        var dir = u.trend || 'flat';
+        var arrow = icon(TREND_PATHS[dir]);
+        arrow.setAttribute('class', 'dep-card-trend is-' + dir);
+        trend.appendChild(arrow);
+        trend.appendChild(el('span', '', u.trendPct === null || u.trendPct === undefined
+            ? '-' : (u.trendPct > 0 ? '+' : '') + figure(u.trendPct, ' %')));
+        trend.title = tr('deploy_perf_trend_tip', '$1 visitors over the last 7 days, $2 the 7 days before')
+            .replace('$1', figure(u.visitors7)).replace('$2', figure(u.visitorsPrev7));
+
+        seg('').textContent = tr('deploy_perf_returning', '$1 returning')
+            .replace('$1', figure(u.returningPct, ' %'));
+        if (u.goalVisits7 !== null && u.goalVisits7 !== undefined) {
+            seg('dep-card-journeys').textContent = tr('deploy_perf_journeys', '$1 journeys')
+                .replace('$1', figure(u.goalVisits7));
+        }
+        seg('').textContent = tr('deploy_perf_up', '$1 up')
+            .replace('$1', figure(u.availability7, ' %'));
+        return line;
+    }
+
     function deployedLabel(p) {
         if (!p.deployedAt) return tr('deploy_never', 'Never published');
         return tr('deploy_published', 'Published $1').replace('$1', ago(p.deployedAt));

@@ -1128,7 +1128,54 @@ select.dep-input option:disabled {
     color: var(--ag-meta, var(--zinc-500));
     font-size: 11px;
     line-height: 1.5;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
 }
+
+/* Usefulness verdict, at the far end of the publish line. */
+.dep-card-verdict {
+    margin-left: auto;
+    font-family: var(--font-sans, inherit);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.dep-card-verdict.is-active { color: var(--risk-low); }
+.dep-card-verdict.is-declining { color: var(--risk-medium); }
+.dep-card-verdict.is-unused { color: var(--risk-critical); }
+
+/* Visitors, trend, returning share, journeys, availability: one wrapping line. */
+#deploy-view .dep-card-usage { margin: 6px 0 0; }
+.dep-card-usage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-sm);
+    font-family: var(--ag-font-mono, var(--font-mono));
+    color: var(--ag-meta, var(--zinc-500));
+    font-size: 11px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+.dep-card-usage-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    white-space: nowrap;
+}
+.dep-card-usage-seg + .dep-card-usage-seg::before {
+    content: '\00b7';
+    margin-right: var(--space-sm);
+}
+.dep-card-usage svg {
+    width: 12px;
+    height: 12px;
+    flex: none;
+}
+.dep-card-visitors { color: var(--text-main, inherit); font-weight: 600; }
+.dep-card-trend.is-up { color: var(--risk-low); }
+.dep-card-trend.is-down { color: var(--risk-critical); }
+.dep-card-trend.is-flat { color: var(--zinc-500); }
 
 .dep-card-error {
     color: var(--risk-critical);
