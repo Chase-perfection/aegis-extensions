@@ -410,8 +410,13 @@ async function cloneToCurrent(args) {
                 new Error(`${deployManifest.FILE}: ${declared.error}`),
                 { code: 'bad_deploy_manifest' });
         }
+        // The project's own runtime values, so the console reports a real
+        // difference only. Passing null here made every deployment of a branch
+        // that declares a start command say it differed, even when the
+        // Settings tab showed the very same command.
         const live = manifestLive.apply(
-            { installCmd, buildCmd, outputDir, rootDir, startCmd: null, dbFile: null, migrationsDir: null },
+            { installCmd, buildCmd, outputDir, rootDir,
+                startCmd: startCmd || null, dbFile: args.dbFile || null, migrationsDir: args.migrationsDir || null },
             declared.config);
         if (live.say) say.log(`${live.say}\n`);
         if (live.changed.installCmd) installCmd = live.changed.installCmd;

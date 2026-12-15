@@ -363,6 +363,9 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             previousSha: project.previousSha || null,
             runtime: project.runtime === 'node' ? 'node' : 'static',
             startCmd: project.startCmd || '',
+            // Only compared with the branch's manifest, never applied there.
+            dbFile: project.dbFile || '',
+            migrationsDir: project.migrationsDir || '',
             report,
             signal: run ? run.controller.signal : undefined
         });

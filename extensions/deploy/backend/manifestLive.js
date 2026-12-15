@@ -56,8 +56,13 @@ function apply(project, config) {
         const parts = [];
         if (applied.length) parts.push(`took ${applied.join(', ')} from the branch`);
         if (reported.length) {
-            parts.push(`${reported.join(', ')} differ from this project and were not `
-                + 'changed here: set them on the project Settings tab');
+            // Both values, so the operator can see which one to keep without
+            // opening the branch and the Settings tab side by side.
+            const pairs = reported.map((key) =>
+                `${key} (branch "${config[key]}", project "${project[key] || ''}")`);
+            parts.push(`${pairs.join(', ')} differ${reported.length === 1 ? 's' : ''} from this project and `
+                + `${reported.length === 1 ? 'was' : 'were'} not changed here: `
+                + `set ${reported.length === 1 ? 'it' : 'them'} on the project Settings tab`);
         }
         say = `aegis.deploy.json: ${parts.join('. ')}.`;
     }
