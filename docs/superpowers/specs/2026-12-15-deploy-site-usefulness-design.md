@@ -95,9 +95,10 @@ par des signaux d'utilité que Deploy mesure exactement.
   sonde n'est jamais comptée comme visite. Elle passe ensuite par
   `siteAuth.gate` comme une requête normale: un site protégé répond 302/401,
   donc Répond.
-- Pas de sonde pendant un build, un redémarrage ou un drain du processus
-  (`runningFor`, états `DRAIN_*` de `runtime.js`): la page d'attente servie à
-  ce moment ne compte ni pour ni contre la disponibilité.
+- Pas de sonde pendant un build ou un drain du processus (une exécution
+  `pending` ou `running` dans `runs.listForProject`, ou `runtime.isDraining`):
+  la page d'attente servie à ce moment ne compte ni pour ni contre la
+  disponibilité.
 - On garde la latence de chaque sonde réussie.
 
 Choix du builder (non tranché avec Paul): la sonde vise `/` et non un chemin
@@ -157,10 +158,10 @@ caractère de contrôle.
 ### 5. Stockage
 
 ```
-<tenant>/deploy/stats/<projectId>/
+<tenant>/deploy/sites/<projectId>/stats/
   days/<AAAA-MM-JJ>.json     agrégats du jour, 13 mois
   visitors/<AAAA-MM-JJ>.json empreintes vues ce jour-là, 35 jours
-<tenant>/deploy/stats/salt.json  sel courant, ancien sel et dates
+<tenant>/deploy/stats-salt.json  sel courant, ancien sel et dates
 ```
 
 Fichier jour:
@@ -172,7 +173,7 @@ Fichier jour:
   "visits": 0, "bounces": 0, "goalVisits": 0, "errors5xx": 0,
   "probes": { "ok": 0, "fail": 0 },
   "latencyMs": { "p50": 0, "p95": 0, "buckets": [] },
-  "resources": { "rssPeakMb": null, "diskMb": 0 }
+  "diskMb": 0
 }
 ```
 
@@ -183,12 +184,16 @@ Fichier jour:
   perdues: une visite coupée par un redémarrage peut compter deux fois.
   Accepté.
 - Purge quotidienne des fichiers au-delà des durées de conservation.
-- `resources`: pic de mémoire du processus pour un site Node (relevé à chaque
-  sonde), taille des versions sur disque (calculée une fois par jour).
-- Suppression d'un projet: `deleteProject` (`projectStore.js:198`) supprime
-  aussi `stats/<id>`. Obligatoire: un id est réutilisé par le prochain projet
-  du même nom (`previews.js:85-90`), qui hériterait sinon de l'historique et
-  des empreintes.
+- `diskMb`: taille de `sites/<id>` hors `stats/`, calculée une fois par jour.
+- Mémoire des sites Node: reportée. En mode bac à sable, le PID connu
+  (`runtime._running`) est celui d'une enveloppe pwsh, pas du processus node,
+  et lire la mémoire d'un arbre de processus demande de lancer PowerShell
+  depuis node, ce que l'antivirus des postes bloque. À reprendre avec une
+  mesure fiable.
+- Suppression d'un projet: les statistiques vivent sous `sites/<id>/`, que
+  `deleteProject` (`projectStore.js:198`) efface déjà. `previews.remove`
+  (`previews.js:91`) oublie aussi l'état en mémoire. Obligatoire: un id est
+  réutilisé par le prochain projet du même nom (`previews.js:85-90`).
 
 ### 6. Verdict
 
@@ -234,11 +239,12 @@ Deux vues:
 - **Vue d'ensemble**: un tableau de tous les projets, trié pour mettre les
   poids morts en premier (Inutilisé, puis En baisse). Colonnes: projet,
   verdict, visiteurs 30 j, taux de retour, taux de rebond, parcours, dispo
-  30 j, mémoire, disque.
+  30 j, disque.
 - **Vue projet** (clic sur une ligne): période 30 j, 90 j, 12 mois. Graphiques:
   visiteurs par jour (nouveaux et qui reviennent), taux de rebond, parcours
-  complétés, disponibilité et temps de réponse (p50, p95), erreurs servies,
-  mémoire. Construits avec le skill `dataviz`.
+  complétés, disponibilité et temps de réponse (p50, p95), erreurs servies.
+  SVG à la main (aucune bibliothèque de graphiques dans Deploy), avec le skill
+  `dataviz`.
 
 ### 9. API
 
@@ -249,9 +255,8 @@ Dans `backend/routes.js`, sous les mêmes droits que la liste des projets:
   verdict). Ce résumé est recalculé à chaque tick d'une minute et mis en cache
   en mémoire: la liste ne lit aucun fichier jour.
 - `GET .../projects/:id/stats?days=30|90|365`: les fichiers jour de la période.
-- `goal` passe par `PATCH /api/deploy/projects/:id` (`routes.js:2169`), où une
-  clé absente veut dire « inchangé ». Pas par `POST .../settings`, où une clé
-  absente efface.
+- `goal` passe par `PATCH /api/deploy/projects/:id/settings`
+  (`routes.js:2147`), où une clé absente veut dire « inchangé ».
 
 ## Tests
 
