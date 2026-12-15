@@ -22,6 +22,7 @@
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { discard } = require('./discard');
 
 /** A shallow clone of one branch still transfers the whole tree at that commit. */
 const CLONE_TIMEOUT_MS = 120000;
@@ -369,14 +370,17 @@ async function cloneToCurrent(args) {
     // below, before the served directory is chosen and before the build runs.
     let { rootDir, installCmd, buildCmd, outputDir } = args;
     const say = report || SILENT;
-    const url = token
+    // `cloneUrl` is for tests, which clone a local bare repository. Nothing in
+    // the product passes it: a project's origin is always github.com.
+    const url = args.cloneUrl || (token
         ? `https://x-access-token:${token}@github.com/${repoFullName}.git`
-        : `https://github.com/${repoFullName}.git`;
+        : `https://github.com/${repoFullName}.git`);
     const staging = path.join(projectDir, 'staging');
     const buildOutput = path.join(projectDir, 'build-output');
 
     fs.mkdirSync(projectDir, { recursive: true });
-    fs.rmSync(staging, { recursive: true, force: true });
+    discard(staging);
+    discard(buildOutput);
 
     try {
         // The command without the URL: the URL is where the token lives, and a
@@ -385,6 +389,16 @@ async function cloneToCurrent(args) {
         const { head } = await fetchBranch({ url, branch, staging, signal, say });
         say.log(`HEAD ${head}`);
         say.stage('clone', 'done');
+
+        // Gone before anything else reads the clone. `.git/config` holds the
+        // clone URL, and for a private repository that URL carries the App's
+        // access token. Removed only after the build, it was copied into the
+        // build account's workspace, where the repository's own install
+        // scripts run, and published with the site whenever the build served
+        // its whole folder. It is also 90% of a shallow clone's weight. The
+        // build gets the commit as AEGIS_GIT_COMMIT_SHA instead. Parked in
+        // projectDir, not beside it: beside it is inside `staging`.
+        discard(path.join(staging, '.git'), projectDir);
 
         // Read here, before the served directory is chosen and before the
         // build: the keys it can change are the ones those two steps consume.
@@ -432,10 +446,22 @@ async function cloneToCurrent(args) {
             }
         }
 
+        // The commit on the port deployed again, as "Deploy now" does to pick
+        // up a variable or an opened address: its folder under `releases/` is
+        // reused (see `stageRelease`), so anything built here would be thrown
+        // away. Building it anyway cost the install, a copy of node_modules and
+        // its deletion, minutes during which the backend froze twice.
+        const byProcess = runtime === 'node';
+        const reusing = byProcess && !!currentSha && head === currentSha
+            && fs.existsSync(releasePath(projectDir, head));
+        if (reusing && (buildCmd || installCmd)) {
+            say.log(`${head.slice(0, 8)} is the version serving: its installed folder is reused, nothing to install or build\n`);
+        }
+
         // An install command with no build command is not a mistake for a
         // project served by a process: `npm ci` then `node server.js` is a
         // whole deployment. The sandbox runs for either.
-        if (buildCmd || installCmd) {
+        if ((buildCmd || installCmd) && !reusing) {
             const builtDir = await (build || defaultBuild)({
                 staging: served, installCmd, buildCmd, outputDir,
                 // A function of the head commit, not a ready-made object: the
@@ -450,9 +476,10 @@ async function cloneToCurrent(args) {
             // data root, and a cross-volume rename throws EXDEV. Copying into
             // a scratch folder on currentDir's own volume keeps the final
             // swap below an atomic same-volume rename, same as the no-build
-            // path already relies on.
-            fs.rmSync(buildOutput, { recursive: true, force: true });
-            fs.cpSync(builtDir, buildOutput, { recursive: true });
+            // path already relies on. Asynchronous: with node_modules this is
+            // thousands of files, and `cpSync` held the backend for the whole
+            // copy.
+            await fs.promises.cp(builtDir, buildOutput, { recursive: true });
             served = buildOutput;
         }
 
@@ -460,7 +487,6 @@ async function cloneToCurrent(args) {
         // covers both a plain repository that committed one and (redundantly,
         // intentionally -- defense in depth) a sandboxed build's output, which
         // build/builder.js already checked once before returning it.
-        const byProcess = runtime === 'node';
         say.stage('check', 'running', byProcess
             ? 'the start command answering on its port'
             : 'index.html in the served directory');
@@ -503,10 +529,6 @@ async function cloneToCurrent(args) {
         }
         say.stage('check', 'done');
 
-        // `.git` is 90% of a shallow clone's weight and serving it would publish the
-        // repository's history to anyone who can reach the site.
-        fs.rmSync(path.join(staging, '.git'), { recursive: true, force: true });
-
         if (byProcess) {
             // Nothing on the port moves here: the version goes to its own
             // folder, and `deployService` starts it there and repoints
@@ -532,8 +554,8 @@ async function cloneToCurrent(args) {
         // failing project. Cleared here so the only surviving copy is the one
         // that was renamed into `current`, and a rejected repository costs
         // nothing after the attempt.
-        fs.rmSync(staging, { recursive: true, force: true });
-        fs.rmSync(buildOutput, { recursive: true, force: true });
+        discard(staging);
+        discard(buildOutput);
     }
 }
 
@@ -621,7 +643,7 @@ function pruneReleases(projectDir, keep) {
         .slice(Math.max(0, RELEASES_KEPT - spared.size))
         .forEach((release) => {
             try {
-                fs.rmSync(path.join(releasesDir(projectDir), release.sha), { recursive: true, force: true });
+                discard(path.join(releasesDir(projectDir), release.sha));
             } catch (_) { /* retried at the next publish */ }
         });
 }
@@ -656,7 +678,7 @@ function adoptPrevious({ projectDir, previousSha }) {
 
     const target = releasePath(projectDir, previousSha || 'unknown');
     fs.mkdirSync(releasesDir(projectDir), { recursive: true });
-    fs.rmSync(target, { recursive: true, force: true });
+    discard(target);
     fs.renameSync(previous, target);
     return true;
 }
@@ -687,10 +709,10 @@ function swapOnto({ served, currentDir, keepAs }) {
     if (hadCurrent) {
         if (keepAs) {
             fs.mkdirSync(path.dirname(keepAs), { recursive: true });
-            fs.rmSync(keepAs, { recursive: true, force: true });
+            discard(keepAs);
             fs.renameSync(currentDir, keepAs);
         } else {
-            fs.rmSync(currentDir, { recursive: true, force: true });
+            discard(currentDir);
         }
     }
     fs.mkdirSync(path.dirname(currentDir), { recursive: true });
@@ -788,7 +810,7 @@ function stageRelease({ served, projectDir, sha, servingSha }) {
     fs.mkdirSync(releasesDir(projectDir), { recursive: true });
     if (fs.existsSync(target)) {
         if (sha === servingSha) return { dir: target, reused: true };
-        fs.rmSync(target, { recursive: true, force: true });
+        discard(target);
     }
     fs.renameSync(served, target);
     // Its mtime is when it was built, not when it was cloned: `listReleases`
@@ -820,7 +842,7 @@ function pointCurrent({ projectDir, currentDir, sha, oldSha }) {
         if (keep === target) {
             throw Object.assign(new Error(`current/ and release ${sha} are both on disk`), { code: 'bad_release' });
         }
-        fs.rmSync(keep, { recursive: true, force: true });
+        discard(keep);
         fs.renameSync(currentDir, keep);
     }
     const next = `${currentDir}.next`;

@@ -153,8 +153,43 @@ test('the workspace folder itself survives the wipe, so the ACL setup gave it is
     assert.strictEqual(fs.statSync(workspace, { bigint: true }).ino, before,
         'the folder must be emptied, not deleted and made again');
     assert.ok(!fs.existsSync(path.join(workspace, 'old')));
-    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 0]],
-        'permissions are reset on the empty workspace before the copy, and on the empty home beside it');
+    // The home holds at most `AppData`, the parent of the package caches that
+    // `emptyHome` keeps; nothing else of a previous build is in it.
+    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 1]],
+        'permissions are reset on the empty workspace before the copy, and on the home beside it');
+});
+
+test('the package caches survive from one build to the next, the rest of the profile does not', async () => {
+    const staging = tmpStaging({ 'package.json': '{}' });
+    const root = tmpRoot();
+    const pool = createPool(['acct-a']);
+    const home = path.join(root, 'acct-a.home');
+    const put = (rel) => {
+        fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+        fs.writeFileSync(path.join(home, rel), 'x');
+    };
+    put('AppData/Local/npm-cache/_cacache/index');
+    put('AppData/Local/pip/Cache/http/entry');
+    put('AppData/Local/pip/pip.log');
+    put('AppData/Local/Temp/left.tmp');
+    put('AppData/Roaming/npm/stray.js');
+    put('Temp/build.tmp');
+    put('.npmrc');
+
+    await buildInSandbox({
+        pool, workspaceRoot: root, staging,
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
+        runLauncher: async () => {}
+    });
+
+    assert.ok(fs.existsSync(path.join(home, 'AppData/Local/npm-cache/_cacache/index')), 'npm cache kept');
+    assert.ok(fs.existsSync(path.join(home, 'AppData/Local/pip/Cache/http/entry')), 'pip cache kept');
+    for (const gone of ['AppData/Local/pip/pip.log', 'AppData/Local/Temp', 'AppData/Roaming', 'Temp', '.npmrc']) {
+        assert.ok(!fs.existsSync(path.join(home, gone)), `${gone} must not survive into the next build`);
+    }
+    // Parked beside the workspaces, never inside the folders being refilled.
+    assert.ok(!fs.readdirSync(home).some((n) => n.startsWith('.discard-')));
+    assert.ok(!fs.readdirSync(path.join(root, 'acct-a')).some((n) => n.startsWith('.discard-')));
 });
 
 test('a workspace permission failure fails the build and releases the slot', async () => {

@@ -6,6 +6,7 @@ const { execFileSync } = require('child_process');
 const { assertNoSymlinks } = require('./symlinkGuard');
 const { applyAutofixes } = require('./autofix');
 const hostTools = require('./hostTools');
+const { discard } = require('../discard');
 
 /** How often the console catches up with what the sandbox has written. */
 const TAIL_INTERVAL_MS = 400;
@@ -152,12 +153,37 @@ function discoverOutput(workspace, buildCmd, before, say) {
     return null;
 }
 
-/** Makes `dir` exist and hold nothing, keeping the folder itself and its ACL. */
-function emptyDir(dir) {
+/**
+ * Makes `dir` exist and hold nothing but `keep`, keeping the folder itself and
+ * its ACL. Each entry is parked and deleted off the event loop (`discard.js`):
+ * a previous build's node_modules is thousands of files, and deleting them
+ * inline held the whole backend for half a minute before every install.
+ */
+function emptyDir(dir, keep = [], parkIn = path.dirname(dir)) {
     fs.mkdirSync(dir, { recursive: true });
     for (const name of fs.readdirSync(dir)) {
-        fs.rmSync(path.join(dir, name), { recursive: true, force: true, maxRetries: 3 });
+        if (!keep.includes(name)) discard(path.join(dir, name), parkIn);
     }
+}
+
+/**
+ * The paths under the build account's profile that survive from one build to
+ * the next: npm's and pip's download caches. Everything else in the profile is
+ * emptied, as before. Emptying these too made every deployment download every
+ * package again: `npm ci` took three and a half minutes on a host where it
+ * takes twenty seconds with a warm cache.
+ *
+ * Kept per build account, never shared between accounts: each profile is
+ * scoped to its own account. Two projects built by the same account share the
+ * cache, which npm and pip both verify by content hash on every read, so an
+ * entry one build altered is refused by the next rather than installed.
+ */
+function emptyHome(homeDir) {
+    const parkIn = path.dirname(homeDir);
+    emptyDir(homeDir, ['AppData'], parkIn);
+    emptyDir(path.join(homeDir, 'AppData'), ['Local'], parkIn);
+    emptyDir(path.join(homeDir, 'AppData', 'Local'), ['npm-cache', 'pip'], parkIn);
+    emptyDir(path.join(homeDir, 'AppData', 'Local', 'pip'), ['Cache'], parkIn);
 }
 
 /**
@@ -263,13 +289,16 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // ("Access is denied") on every build after the first.
         emptyDir(workspace);
         if (scopeWorkspace) scopeWorkspace(workspace, account);
-        fs.cpSync(staging, workspace, { recursive: true });
+        // Asynchronous: a repository that commits its dependencies is as many
+        // files as a build, and a synchronous copy holds the backend for it.
+        await fs.promises.cp(staging, workspace, { recursive: true });
 
         // The account's profile for this build (npm's cache, temp files).
         // A sibling of the workspace, not a subfolder: a site served from `.`
-        // would publish it. Emptied each build, like the workspace.
+        // would publish it. Emptied each build like the workspace, except the
+        // package caches (`emptyHome`).
         const homeDir = `${workspace}.home`;
-        emptyDir(homeDir);
+        emptyHome(homeDir);
         if (scopeWorkspace) scopeWorkspace(homeDir, account);
 
         // On the copy, never on the clone: a dependency this build has no use
