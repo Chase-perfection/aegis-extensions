@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-26T10:01:01Z",
+  "generatedAt": "2026-12-15T08:01:08Z",
   "repo": "Chase-perfection/aegis-extensions",
   "extensions": [
     {
@@ -32,7 +32,7 @@
     {
       "id": "deploy",
       "name": "Deploy",
-      "version": "0.2.20",
+      "version": "0.2.21",
       "manifestVersion": 1,
       "minAppVersion": "1.0.5",
       "labelKey": "nav_deploy",
@@ -44,13 +44,13 @@
         "/api/deploy"
       ],
       "requiresHostOptIn": true,
-      "file": "deploy-0.2.20.zip",
-      "size": 560936,
-      "sha256": "d4c535a7e9bdee3d647fd78c068892405373b9db433b6bca27114917d05b2c10",
-      "download": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.20/deploy-0.2.20.zip",
-      "manifest": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.20/deploy-0.2.20.manifest.json",
-      "signature": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.20/deploy-0.2.20.manifest.json.sig",
-      "publishedAt": "2026-11-26T10:00:45Z",
+      "file": "deploy-0.2.21.zip",
+      "size": 565081,
+      "sha256": "9ae0eea67faac6bbb618c441b3462913c8695e6eb91bad89ec6fdcfcfc9259e3",
+      "download": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.21/deploy-0.2.21.zip",
+      "manifest": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.21/deploy-0.2.21.manifest.json",
+      "signature": "https://github.com/Chase-perfection/aegis-extensions/releases/download/deploy-v0.2.21/deploy-0.2.21.manifest.json.sig",
+      "publishedAt": "2026-12-15T08:00:50Z",
       "channel": "stable",
       "image": "https://raw.githubusercontent.com/Chase-perfection/aegis-extensions/main/extensions/deploy/card.png",
       "imageSha256": "123aa6b66015357dfb46db0db36305dc83ed5b85a29358807d78ce0a8aaba342",
