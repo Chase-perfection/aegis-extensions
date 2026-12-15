@@ -168,7 +168,8 @@
             deploy_hostname_toast_off: 'Saved. $1 is kept for this site and starts answering once the shared listener is on: the steps are under Host name.',
             deploy_hostname_toast_on: 'Saved. $1 opens this site once a DNS record points it at this server.',
             deploy_hostname_toast_cleared: 'Name removed. The site answers on its port only.',
-            deploy_domains_name_waiting: '$1, not answering yet: shared listener off'
+            deploy_domains_name_waiting: '$1, not answering yet: shared listener off',
+            deploy_run_not_started: 'Not started'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -203,6 +204,7 @@
             deploy_card_pending: '$1 attend et sera déployé dès que la version précédente s\'arrête.',
             deploy_card_gave_up: 'Aegis a cessé de réessayer ce commit. Poussez un correctif, ou redéployez-le à la main.',
             deploy_now_cta: 'Déployer maintenant',
+            deploy_run_not_started: 'Non lancé',
             deploy_toast_live: '$1 : $2 est en ligne.',
             deploy_toast_queued: '$1 : $2 attend que la version précédente ne serve plus ses visiteurs.',
             deploy_sessions_title: 'Connectés en ce moment',
@@ -2526,10 +2528,33 @@
         note.hidden = !msg;
     }
 
+    /**
+     * "Deploy now" under a run that waited on the previous version. The note
+     * above it says to use Deploy now, and the only one was on the project
+     * card, two pages away. Admins only, like the card's.
+     */
+    function consoleDeployNow(run) {
+        var note = document.getElementById('deploy-run-note');
+        if (!note || !isAdmin || (run.error !== 'queued' && run.error !== 'slot_busy')) return;
+        var now = el('button', 'dep-btn dep-btn-ghost dep-btn-small', tr('deploy_now_cta', 'Deploy now'));
+        now.type = 'button';
+        now.id = 'deploy-run-now';
+        now.addEventListener('click', function () { redeploy(run.projectId, now, null, true); });
+        note.appendChild(document.createTextNode(' '));
+        note.appendChild(now);
+    }
+
+    /**
+     * A run refused before it did anything: another deployment of the project
+     * was going, or the previous version was still serving its visitors. Not a
+     * failure of the commit, so not painted as one.
+     */
+    var NOT_STARTED = { busy: true, queued: true, slot_busy: true };
+
     function runStateOf(run) {
         if (run.status === 'running') return 'running';
         if (run.status === 'ready') return 'published';
-        if (run.status === 'cancelled') return 'cancelled';
+        if (run.status === 'cancelled' || NOT_STARTED[run.error]) return 'cancelled';
         return 'failed';
     }
 
@@ -2537,6 +2562,7 @@
         if (run.status === 'running') return tr('deploy_run_running', 'Building');
         if (run.status === 'ready') return tr('deploy_run_ready', 'Published');
         if (run.status === 'cancelled') return tr('deploy_run_cancelled', 'Cancelled');
+        if (NOT_STARTED[run.error]) return tr('deploy_run_not_started', 'Not started');
         return tr('deploy_run_failed', 'Failed');
     }
 
@@ -2741,6 +2767,7 @@
                     if (run.error) {
                         var entry = DEPLOY_ERRORS[run.error];
                         consoleNote(entry ? tr(entry[0], entry[1]) : run.error);
+                        consoleDeployNow(run);
                     }
                 }
                 consoleNeeds(run);
@@ -2837,6 +2864,13 @@
         main.appendChild(el('span', 'dep-listrow-sub',
             [run.sha ? run.sha.slice(0, 8) : '', run.branch, triggerLabel(run.trigger),
                 ago(run.startedAt)].filter(Boolean).join(' · ')));
+        // Why it ended, on the row: a refusal at 0.0 s used to read as a bare
+        // "Failed", and the reason was only in a console that said nothing.
+        if (run.status !== 'running' && run.status !== 'ready' && run.error && DEPLOY_ERRORS[run.error]) {
+            var why = DEPLOY_ERRORS[run.error];
+            main.appendChild(el('span', 'dep-listrow-sub',
+                why[2] ? tr(why[2], why[3]) : tr(why[0], why[1])));
+        }
         btn.appendChild(main);
         btn.appendChild(pill(runStateOf(run), runStateLabel(run)));
         if (run.endedAt) {

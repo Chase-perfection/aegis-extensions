@@ -224,6 +224,37 @@ test('the console asks the same question when the run stops on it', async () => 
     }
 });
 
+test('a run queued behind the previous version offers Deploy now in its console', async () => {
+    const s = stubs([reportsSite({ lastError: null, needs: null })]);
+    s['deploy/runs/'] = runBody(0, 1, { status: 'failed', error: 'queued', endedAt: Date.now() });
+    const { page, close } = await openPage(browser, `${server.url}/pages/deploy.html#console/r1`, s);
+    try {
+        await page.waitForSelector('#deploy-run-note #deploy-run-now', { timeout: 5000 });
+        const note = await page.$eval('#deploy-run-note', (n) => n.textContent);
+        assert.match(note, /previous version is still serving/);
+    } finally {
+        await close();
+    }
+});
+
+test('the deployments list says why a run never started', async () => {
+    const s = stubs([reportsSite({ lastError: null, needs: null })]);
+    s['/api/deploy/runs'] = {
+        success: true,
+        runs: [runBody(0, 0, { status: 'failed', error: 'busy', endedAt: Date.now() }).run]
+    };
+    const { page, close } = await openPage(browser, `${server.url}/pages/deploy.html#runs`, s);
+    try {
+        await page.waitForSelector('#deploy-run-list .dep-listrow', { timeout: 5000 });
+        const row = await page.$eval('#deploy-run-list .dep-listrow', (n) => n.textContent);
+        assert.match(row, /already running/);
+        assert.match(row, /Not started/);
+        assert.doesNotMatch(row, /Failed/);
+    } finally {
+        await close();
+    }
+});
+
 const logState = () => {
     const log = document.getElementById('deploy-run-log');
     return {

@@ -1646,10 +1646,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             });
             if (!result.deployed) {
                 // Already deploying, or waiting for the previous version to
-                // finish serving its visitors. Not an error either way: the run
-                // this request opened never ran anything, so it is dropped
-                // rather than left on the Deployments list as a deployment that
-                // did nothing.
+                // finish serving its visitors. The run this request opened ran
+                // nothing; it stays on the Deployments list with its reason
+                // (deployNow wrote it in the console), so the operator reads
+                // why rather than a bare "Failed" at 0.0 s.
                 const reason = result.reason || 'busy';
                 runs.finish(run, 'failed', reason);
                 return res.status(409).json({ success: false, error: reason });

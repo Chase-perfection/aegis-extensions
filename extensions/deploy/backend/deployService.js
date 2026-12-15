@@ -284,7 +284,13 @@ async function tokenForProject(app, tenantPaths, project, say) {
 
 async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run, headSha, force }) {
     const k = key(slug, project.id);
-    if (inFlight.has(k)) return { deployed: false, reason: 'busy' };
+    // A run refused before it started still gets a line in its console: the
+    // operator who opened it read "Waiting for output." over a deployment that
+    // had already ended, with nothing saying why.
+    if (inFlight.has(k)) {
+        if (run) runs.log(run, 'Not started: a deployment of this project is already running. It continues; follow it in its own console.\n');
+        return { deployed: false, reason: 'busy' };
+    }
 
     // Two versions at most (runtime.js). While the previous one still serves
     // the visitors who were on it, a new commit waits: it is recorded as
@@ -298,6 +304,10 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             projectStore.saveProject(tenantPaths, Object.assign({}, project, {
                 pendingSha: pending, pendingAt: Date.now()
             }));
+        }
+        if (run) {
+            runs.log(run, 'Not started: the previous version is still serving the visitors who were on it. '
+                + 'This commit deploys by itself once that version stops, or use Deploy now to stop it and deploy at once.\n');
         }
         return { deployed: false, reason: 'queued' };
     }
