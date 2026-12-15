@@ -1423,6 +1423,14 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 + `(${e.status || ''} ${e.message})`);
         }
 
+        // The record is written before the first deployment (below), so a
+        // second click while that deployment runs would find the id taken and
+        // create the same site again under `-2`. Refused instead, as the
+        // in-flight guard refused it when the record came only at the end.
+        const twin = projectStore.listProjects(req.tenantPaths).find((p) =>
+            p.repoFullName === repoFullName && !p.lastSha && isDeploying(req.tenant.slug, p.id));
+        if (twin) return refuse(409, { error: 'busy' });
+
         let id;
         let port;
         try {
@@ -1506,6 +1514,20 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         // project has an id it moves under it, so the project's detail view and
         // `dropProject` both see it.
         runs.attach(run, id, draft.name);
+
+        // Written now, before the first deployment and not after it. A first
+        // build can take minutes, and until it ended the project was on neither
+        // Projects nor Environment variables, so the variables and network
+        // access it needed to start could not be set while it built. The card
+        // reads "Building" from the run attached above. It also reserves the
+        // port: `allocatePort` reads the records, and a second creation during
+        // this build used to be handed the same one.
+        try {
+            projectStore.saveProject(req.tenantPaths, draft);
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}: ${id} record write failed: ${e.message}`);
+            return refuse(500, { error: 'deploy_failed', detail: 'the project record could not be written' });
+        }
 
         try {
             const result = await deployNow({

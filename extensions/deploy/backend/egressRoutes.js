@@ -30,30 +30,46 @@ const projectEgress = require('./projectEgress');
 const runtime = require('./runtime');
 const deployService = require('./deployService');
 
-function register(router, { requireOptIn, requireRole, projectOr404, startCurrent }) {
+/**
+ * How long the request waits for the restart before answering `restarting`.
+ * A restart can take a minute (ACLs over a large release, then up to a minute
+ * for the new process to answer), and the page sat on "Saving." for all of it.
+ */
+const ANSWER_WITHIN_MS = 10000;
+
+function register(router, { requireOptIn, requireRole, projectOr404, startCurrent, answerWithinMs }) {
     const admin = requireRole('admin');
     const base = '/api/deploy/projects/:id/egress';
     // The suite replaces the start, which would otherwise spawn a process.
     const start = startCurrent || ((args) => deployService.startCurrent(args));
+    const within = Number.isFinite(answerWithinMs) ? answerWithinMs : ANSWER_WITHIN_MS;
 
     /**
      * Restarts the process if one is running, so the firewall follows the
      * record now. `next_start` when nothing runs or a deployment holds the
-     * project: that deployment's own start reads the new record.
+     * project: that deployment's own start reads the new record. `restarting`
+     * when the restart is still going after `within`: it carries on, and its
+     * outcome goes to the log.
      */
     async function apply(req, project) {
         const slug = req.tenant.slug;
         if (project.runtime !== 'node' || !runtime.isRunning(slug, project.id)) return 'next_start';
-        try {
-            const held = await deployService.exclusive(slug, project.id, () =>
-                start({ slug, tenantPaths: req.tenantPaths, project }));
-            return held.busy ? 'next_start' : 'restarted';
-        } catch (e) {
-            // The previous process keeps serving: `restart` moves the proxy
-            // only once the new one answers.
-            console.warn(`[Deploy] ${slug}: ${project.id} restart after a network change failed: ${e.message}`);
-            return 'restart_failed';
-        }
+        const restart = deployService.exclusive(slug, project.id, () =>
+            start({ slug, tenantPaths: req.tenantPaths, project }))
+            .then((held) => (held.busy ? 'next_start' : 'restarted'))
+            .catch((e) => {
+                // The previous process keeps serving: `restart` moves the proxy
+                // only once the new one answers.
+                console.warn(`[Deploy] ${slug}: ${project.id} restart after a network change failed: ${e.message}`);
+                return 'restart_failed';
+            });
+        let timer;
+        const late = new Promise((resolve) => {
+            timer = setTimeout(() => resolve('restarting'), within);
+        });
+        const answer = await Promise.race([restart, late]);
+        clearTimeout(timer);
+        return answer;
     }
 
     function save(req, project, egress) {
