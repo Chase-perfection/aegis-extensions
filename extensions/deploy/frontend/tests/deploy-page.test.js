@@ -560,6 +560,33 @@ test('the branch panel opens and takes the branches that arrive while it is open
 // came back, so a 403 from the opt-in gate rendered as "nothing has been
 // deployed on this install yet" -- a claim about the install, made from a
 // request that never answered.
+test('the plan follows a start command filled with no keystroke (paste, autofill)', async () => {
+  const { page, close } = await openPage(browser, server.url + '/pages/deploy.html#new', GITHUB_STUBS);
+  try {
+    await page.waitForSelector('#deploy-plan-steps li', { timeout: 5000 });
+    // Autofill sets the value and fires `change`, with no key pressed.
+    await page.evaluate(function () {
+      var f = document.getElementById('deploy-new-startcmd');
+      f.value = 'node API/api.js';
+      f.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.waitForFunction(function () {
+      return document.getElementById('deploy-plan-steps').textContent.indexOf('node API/api.js') !== -1;
+    }, { timeout: 3000 });
+    // Paste fires `input`, on any field of the form.
+    await page.evaluate(function () {
+      var f = document.getElementById('deploy-new-buildcmd');
+      f.value = 'npm run build';
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.waitForFunction(function () {
+      return document.getElementById('deploy-plan-steps').textContent.indexOf('npm run build') !== -1;
+    }, { timeout: 3000 });
+  } finally {
+    await close();
+  }
+});
+
 test('a refused runs call says so instead of claiming nothing was ever deployed', async () => {
   const { page, close } = await openPage(browser, server.url + '/pages/deploy.html#runs',
     Object.assign({}, GITHUB_STUBS, {

@@ -7671,12 +7671,17 @@
         var nbtn = document.getElementById('deploy-new-btn');
         if (nbtn) nbtn.addEventListener('click', function () { submitDeploy(nbtn); });
 
-        // The plan sidecar restates the form, so it follows every keystroke in
-        // it rather than waiting for a submit that may never come.
-        ['url', 'branch', 'root', 'install', 'buildcmd', 'outputdir'].forEach(function (id) {
-            var field = document.getElementById('deploy-new-' + id);
-            if (field) field.addEventListener('input', renderPlan);
-        });
+        // The plan sidecar restates the form, so it follows every change in it
+        // rather than waiting for a submit that may never come. Listened to on
+        // the form and not field by field: the list of ids left out the start
+        // command, so a pasted one never reached the plan, and `change` as well
+        // as `input` so autofill and a picked suggestion count too.
+        var newForm = document.getElementById('deploy-new-url');
+        newForm = newForm && newForm.closest('.dep-form');
+        if (newForm) {
+            newForm.addEventListener('input', renderPlan);
+            newForm.addEventListener('change', renderPlan);
+        }
 
         // On `change` and not on `input`: the branch list is a call to GitHub,
         // and a URL is not a repository until the operator stops typing it.
