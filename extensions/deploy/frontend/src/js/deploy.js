@@ -184,7 +184,33 @@
             deploy_perf_goal_method: 'Method',
             deploy_perf_goal_path: 'Path',
             deploy_perf_goal_bad: 'That is not a path. It starts with /, and * may only end it.',
-            deploy_perf_goal_saved: 'Saved. Journeys count from now on.'
+            deploy_perf_goal_saved: 'Saved. Journeys count from now on.',
+            deploy_nav_performance: 'Performance',
+            deploy_perf_pane_body: 'Which published sites are still used. The ones nobody opens any more come first.',
+            deploy_perf_verdict_new: 'New',
+            deploy_perf_col_project: 'Site',
+            deploy_perf_col_verdict: 'Verdict',
+            deploy_perf_col_visitors30: 'Visitors, 30 days',
+            deploy_perf_col_date: 'Day',
+            deploy_perf_col_visitors: 'Visitors',
+            deploy_perf_col_returning: 'Returning',
+            deploy_perf_col_bounce: 'Bounce',
+            deploy_perf_col_journeys: 'Journeys',
+            deploy_perf_col_up: 'Availability',
+            deploy_perf_col_disk: 'Disk',
+            deploy_perf_mb: ' MB',
+            deploy_perf_back: 'All sites',
+            deploy_perf_days: '$1 days',
+            deploy_perf_empty: 'No data yet. Figures appear after the first visits.',
+            deploy_perf_table: 'Figures by day',
+            deploy_perf_chart_visitors: 'Visitors per day',
+            deploy_perf_chart_bounce: 'Bounce rate',
+            deploy_perf_chart_journeys: 'Finished journeys',
+            deploy_perf_chart_up: 'Availability',
+            deploy_perf_chart_latency: 'Response time',
+            deploy_perf_chart_errors: 'Server errors (5xx)',
+            deploy_perf_returning_short: 'Returning',
+            deploy_perf_new_short: 'New'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -346,7 +372,33 @@
             deploy_perf_goal_method: 'Méthode',
             deploy_perf_goal_path: 'Chemin',
             deploy_perf_goal_bad: 'Ce n\'est pas un chemin. Il commence par /, et * ne peut que le terminer.',
-            deploy_perf_goal_saved: 'Enregistré. Les parcours sont comptés à partir de maintenant.'
+            deploy_perf_goal_saved: 'Enregistré. Les parcours sont comptés à partir de maintenant.',
+            deploy_nav_performance: 'Performance',
+            deploy_perf_pane_body: 'Les sites publiés encore utilisés. Ceux que plus personne n\'ouvre passent en premier.',
+            deploy_perf_verdict_new: 'Nouveau',
+            deploy_perf_col_project: 'Site',
+            deploy_perf_col_verdict: 'Verdict',
+            deploy_perf_col_visitors30: 'Visiteurs, 30 jours',
+            deploy_perf_col_date: 'Jour',
+            deploy_perf_col_visitors: 'Visiteurs',
+            deploy_perf_col_returning: 'Reviennent',
+            deploy_perf_col_bounce: 'Rebond',
+            deploy_perf_col_journeys: 'Parcours',
+            deploy_perf_col_up: 'Disponibilité',
+            deploy_perf_col_disk: 'Disque',
+            deploy_perf_mb: ' Mo',
+            deploy_perf_back: 'Tous les sites',
+            deploy_perf_days: '$1 jours',
+            deploy_perf_empty: 'Pas encore de données. Les chiffres apparaissent après les premières visites.',
+            deploy_perf_table: 'Chiffres par jour',
+            deploy_perf_chart_visitors: 'Visiteurs par jour',
+            deploy_perf_chart_bounce: 'Taux de rebond',
+            deploy_perf_chart_journeys: 'Parcours complétés',
+            deploy_perf_chart_up: 'Disponibilité',
+            deploy_perf_chart_latency: 'Temps de réponse',
+            deploy_perf_chart_errors: 'Erreurs serveur (5xx)',
+            deploy_perf_returning_short: 'Reviennent',
+            deploy_perf_new_short: 'Nouveaux'
         }
     };
     (function mergeOwnStrings() {
@@ -455,7 +507,7 @@
 
     // --- Panes and the hash -----------------------------------------------
 
-    var PANES = ['projects', 'new', 'console', 'project', 'runs', 'env', 'domains', 'usage', 'github', 'auth', 'refusals'];
+    var PANES = ['projects', 'new', 'console', 'project', 'runs', 'env', 'domains', 'usage', 'performance', 'github', 'auth', 'refusals'];
 
     /** Which rail entry lights up for a pane that has no entry of its own. */
     var RAIL_FOR = { console: 'runs', project: 'projects', new: 'projects' };
@@ -522,6 +574,7 @@
         if (at.name === 'env') return renderEnvPane();
         if (at.name === 'domains') return renderDomainsPane();
         if (at.name === 'usage') return renderUsagePane();
+        if (at.name === 'performance') return renderPerformancePane(true);
         if (at.name === 'auth' && !authLoaded) return loadAuth();
         if (at.name === 'refusals') return renderRefusals();
         return undefined;
@@ -5453,6 +5506,22 @@
      * route: everything here is one field per project, and a second source for
      * it is a second thing to keep true.
      */
+    /**
+     * The Performance pane, drawn by deploy-performance.js. A refresh of the
+     * project list redraws the overview but leaves an open site's charts alone:
+     * pulling the reader back to the list on every refresh would make the
+     * charts unreadable.
+     */
+    function renderPerformancePane(force) {
+        var box = document.getElementById('deploy-performance-pane');
+        if (!box || !window.DeployPerformance) return;
+        if (!force && box.querySelector('.dep-perf-periods')) return;
+        window.DeployPerformance.render(box, {
+            tr: tr, el: el, readJson: readJson,
+            projects: function () { return projects; }
+        });
+    }
+
     function renderUsagePane() {
         var box = document.getElementById('deploy-usage-pane');
         if (!box) return;
@@ -7696,6 +7765,7 @@
                 else if (at.name === 'env') renderEnvPane();
                 else if (at.name === 'domains') renderDomainsPane();
                 else if (at.name === 'usage') renderUsagePane();
+                else if (at.name === 'performance') renderPerformancePane(false);
                 return undefined;
             });
     }
@@ -7890,6 +7960,7 @@
             if (at.name === 'env') renderEnvPane();
             if (at.name === 'domains') renderDomainsPane();
             if (at.name === 'usage') renderUsagePane();
+            if (at.name === 'performance') renderPerformancePane(false);
             if (authShown) authState(authShown);
         };
 
