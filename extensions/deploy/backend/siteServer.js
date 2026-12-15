@@ -56,6 +56,8 @@ const siteNotices = require('./siteNotices');
 const runtime = require('./runtime');
 const firewall = require('./firewall');
 const selfSignedCert = require('./selfSignedCert');
+const usageService = require('./usageService');
+const { PROBE_HEADER } = require('./healthProbe');
 
 /** First port handed out. Each project takes the next free one above it. */
 const DEFAULT_PORT_BASE = 3081;
@@ -652,7 +654,13 @@ function serve(req, res, ctx) {
  * would be the one answer we cannot take back.
  */
 function handle(req, res, ctx) {
-    touchSite(ctx.slug, ctx.project.id);
+    // The health probe goes through the guard like anyone, so a protected site
+    // answers it with its sign-in redirect, but it is neither activity that
+    // keeps a preview alive nor a visit.
+    if (req.headers[PROBE_HEADER] !== usageService.probeSecret()) {
+        touchSite(ctx.slug, ctx.project.id);
+        usageService.observe(ctx, req, res);
+    }
 
     let gated;
     try {

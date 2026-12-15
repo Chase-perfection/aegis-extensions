@@ -1,0 +1,149 @@
+/**
+ * The usage service end to end on a real static listener: requests through
+ * `siteServer.handle()` become a day file on the tick, the probe is never a
+ * visitor, previews are not measured, and a deleted project forgets everything.
+ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const net = require('net');
+
+const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-usage-svc-'));
+process.env.AEGIS_DATA_ROOT = DATA_ROOT;
+process.env.AEGIS_DEPLOY_ENABLED = '1';
+process.env.AEGIS_DEPLOY_POLL_MS = '0';
+process.env.AEGIS_DEPLOY_STATS_MS = '0';
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const projectStore = require('../projectStore');
+const siteServer = require('../siteServer');
+const previews = require('../previews');
+const usageService = require('../usageService');
+const usageStore = require('../usageStore');
+const { PROBE_HEADER } = require('../healthProbe');
+
+console.log = () => { };
+
+const TENANTS_ROOT = path.join(DATA_ROOT, 'tenants');
+function pathsFor(slug) {
+    const root = path.join(TENANTS_ROOT, slug);
+    return { root, deploy: path.join(root, 'deploy') };
+}
+const deps = {
+    pathsFor,
+    tenantsRoot: () => TENANTS_ROOT,
+    portOf: (p) => p.port,
+    securePort: () => false,
+    isBusy: () => false
+};
+
+function freePort() {
+    return new Promise((resolve) => {
+        const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    });
+}
+
+function get(port, headers) {
+    return new Promise((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/', headers, agent: false }, (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+        }).on('error', reject);
+    });
+}
+
+const BROWSER = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Firefox/133.0', accept: 'text/html' };
+const today = (now) => usageService.dateOf(now);
+
+async function site(slug, id, extra) {
+    const tenantPaths = pathsFor(slug);
+    const port = await freePort();
+    const project = Object.assign({ id, name: id, port, lastSha: 'a'.repeat(40), notices: { inject: false } }, extra);
+    projectStore.saveProject(tenantPaths, project);
+    const current = projectStore.currentDir(tenantPaths, id);
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, 'index.html'), '<!doctype html><title>x</title>');
+    siteServer.startSiteFor({ slug, tenantPaths, project });
+    return { tenantPaths, project, port };
+}
+
+test('visits through handle() reach the day file on the tick; the probe is not a visitor', async (t) => {
+    const { tenantPaths, port } = await site('t1', 'alpha');
+    t.after(() => siteServer.stopSiteFor('t1', 'alpha'));
+    await usageService.tick(deps);
+    const touchedBefore = siteServer.lastTouch('t1', 'alpha');
+    assert.equal(await get(port, { [PROBE_HEADER]: usageService.probeSecret() }), 200);
+    assert.equal(siteServer.lastTouch('t1', 'alpha'), touchedBefore, 'a probe must not count as activity');
+    await get(port, BROWSER);
+    await get(port, BROWSER);
+    await usageService.tick(deps);
+    const day = usageStore.readDay(tenantPaths, 'alpha', today(Date.now()));
+    assert.deepEqual([day.pageViews, day.visitors, day.visits, day.bounces], [2, 1, 1, 0]);
+    assert.equal(day.probes.ok, 2);
+    assert.equal(usageService.healthFor('t1', 'alpha').ok, true);
+    assert.equal(usageService.usageFor('t1', 'alpha').verdict, 'new');
+});
+
+test('a preview gets no stats', async (t) => {
+    const { tenantPaths, port } = await site('t2', 'beta-pr', { parentId: 'beta' });
+    t.after(() => siteServer.stopSiteFor('t2', 'beta-pr'));
+    await usageService.tick(deps);
+    await get(port, BROWSER);
+    await usageService.tick(deps);
+    assert.equal(fs.existsSync(usageStore.statsDir(tenantPaths, 'beta-pr')), false);
+    assert.equal(usageService.usageFor('t2', 'beta-pr'), null);
+});
+
+test('a busy project is not probed', async (t) => {
+    const { tenantPaths } = await site('t3', 'gamma');
+    t.after(() => siteServer.stopSiteFor('t3', 'gamma'));
+    await usageService.tick(Object.assign({}, deps, { isBusy: () => true }));
+    const day = usageStore.readDay(tenantPaths, 'gamma', today(Date.now()));
+    assert.deepEqual(day.probes, { ok: 0, fail: 0 });
+});
+
+test('removing a project forgets its usage; the same id starts from zero', async () => {
+    const { tenantPaths, port } = await site('t4', 'delta');
+    await usageService.tick(deps);
+    await get(port, BROWSER);
+    await usageService.tick(deps);
+    previews.remove({ slug: 't4', tenantPaths, projectId: 'delta' });
+    assert.equal(usageService.usageFor('t4', 'delta'), null);
+    assert.equal(usageService.healthFor('t4', 'delta'), null);
+    assert.equal(fs.existsSync(usageStore.statsDir(tenantPaths, 'delta')), false);
+    const again = await site('t4', 'delta');
+    await usageService.tick(deps);
+    const day = usageStore.readDay(again.tenantPaths, 'delta', today(Date.now()));
+    assert.equal(day.visitors, 0);
+    siteServer.stopSiteFor('t4', 'delta');
+});
+
+test('a truncated day file at load restarts the day', async (t) => {
+    const { tenantPaths } = await site('t5', 'eps');
+    t.after(() => siteServer.stopSiteFor('t5', 'eps'));
+    const dir = path.join(usageStore.statsDir(tenantPaths, 'eps'), 'days');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, today(Date.now()) + '.json'), '{"date":');
+    await usageService.tick(deps);
+    assert.equal(usageStore.readDay(tenantPaths, 'eps', today(Date.now())).probes.ok, 1);
+});
+
+test('the next day starts fresh and yesterday\'s visitor returns', async (t) => {
+    const { tenantPaths, port } = await site('t6', 'zeta');
+    t.after(() => siteServer.stopSiteFor('t6', 'zeta'));
+    await usageService.tick(deps);
+    await get(port, BROWSER);
+    await usageService.tick(deps);
+    const tomorrow = Date.now() + 86400e3;
+    await usageService.tick(deps, tomorrow);
+    assert.equal(usageStore.readDay(tenantPaths, 'zeta', today(Date.now())).visitors, 1);
+    await get(port, BROWSER);
+    await usageService.tick(deps, tomorrow);
+    const day = usageStore.readDay(tenantPaths, 'zeta', today(tomorrow));
+    assert.deepEqual([day.visitors, day.returningVisitors], [1, 1]);
+});
