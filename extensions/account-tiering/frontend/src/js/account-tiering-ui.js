@@ -173,7 +173,7 @@
         host.innerHTML = `<div class="at-modal"><button type="button" class="at-scrim" data-dlg-close tabindex="-1" aria-label="${esc(T('at_close', 'Fermer'))}"></button>${html}</div>`;
         const dlg = host.querySelector('[role="dialog"]');
         const close = () => {
-            host.innerHTML = '';
+            host.replaceChildren();
             document.removeEventListener('keydown', onKey, true);
             if (o.onClose) o.onClose();
             // Opened with focus outside the view: it still comes back into the view, not to the body.

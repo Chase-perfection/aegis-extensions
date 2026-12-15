@@ -117,7 +117,7 @@
         const acc = c.acc;
         const sel = c.sel;
         const fm = c.G.A.length ? c.G.A[0].ms : [];
-        const byTier = (arr) => arr.slice().sort((p, q) => p.tier - q.tier);
+        const byTier = (arr) => arr.toSorted((p, q) => p.tier - q.tier);
         const groupOf = (m) => acc.groups.find((g) => g.key === m.gk) || { name: '', direct: true };
         const std = (n) => [
             tierFact(T('at_fact_planned', 'Tier prévu'), acc.planned, false),
@@ -218,7 +218,7 @@
         };
         // The widest gaps first, and ROWS_MAX of them: on a large domain a whole
         // tier reaches the selected node, and the panel is not the place to list it.
-        const rows = accIn.slice().sort((p, q) => (p.effective - p.planned) - (q.effective - q.planned)).slice(0, ROWS_MAX).map((a) => `<button type="button" class="at-prow" data-open-account="${esc(a.id)}" data-key="prow:${esc(a.id)}">
+        const rows = accIn.toSorted((p, q) => (p.effective - p.planned) - (q.effective - q.planned)).slice(0, ROWS_MAX).map((a) => `<button type="button" class="at-prow" data-open-account="${esc(a.id)}" data-key="prow:${esc(a.id)}">
             <span class="at-prow-top"><span class="at-strong">${esc(a.name)}</span>${accountMark(a)}</span>
             <span class="at-mono">${esc(T('at_row_gap', '{sam} · prévu T{planned} → T{effective}', { sam: a.sam, planned: a.planned, effective: a.effective }))}</span></button>`).join('');
         const more = nA > ROWS_MAX ? `<span class="at-note" id="at-panel-more">${esc(pl(nA - ROWS_MAX,

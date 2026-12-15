@@ -376,7 +376,7 @@
     function listHtml(c) {
         const rows = [];
         let total = 0;
-        c.G.A.forEach((e) => e.ms.slice().sort((p, q) => p.tier - q.tier).forEach((m) => {
+        c.G.A.forEach((e) => e.ms.toSorted((p, q) => p.tier - q.tier).forEach((m) => {
             total += 1;
             // The inverted list of a large domain is one row per account and
             // more: past LIST_MAX the rest is counted, not drawn.
