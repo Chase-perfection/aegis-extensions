@@ -92,8 +92,30 @@ function resolve() {
     // Named rather than spread, so adding a fourth import from the harness is a
     // visible line here and not a silent widening of what core owes these tests.
     const { serveFrontend } = require(helper(TREE, 'serveFrontend'));
-    const { launchBrowser, openPage } = require(helper(TREE, 'browser'));
-    return { available: true, why: null, serveFrontend, launchBrowser, openPage };
+    const { launchBrowser, openPage: coreOpenPage } = require(helper(TREE, 'browser'));
+    return { available: true, why: null, serveFrontend, launchBrowser, openPage: reducedMotion(coreOpenPage) };
+}
+
+/**
+ * Every Deploy page opens with `prefers-reduced-motion: reduce`.
+ *
+ * The page inherits core's `scroll-behavior: smooth`. Puppeteer scrolls a
+ * control below the 600px viewport into view and clicks at once, while the
+ * scroll is still animating, so the click lands on the old coordinates and
+ * does nothing, with no error. Under the full release suite that made the
+ * branch picker and the settings Save "fail" one run in two. Core's base.css
+ * turns the smooth scroll off under reduce.
+ */
+function reducedMotion(openPage) {
+    return function (browser, url, stubs, opts = {}) {
+        const beforeLoad = opts.beforeLoad;
+        return openPage(browser, url, stubs, Object.assign({}, opts, {
+            beforeLoad: async (page) => {
+                await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+                if (beforeLoad) await beforeLoad(page);
+            }
+        }));
+    };
 }
 
 /**
