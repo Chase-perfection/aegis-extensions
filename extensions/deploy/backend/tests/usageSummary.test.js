@@ -29,6 +29,10 @@ test('no visitor in 30 days on a site published 40 days ago is unused', () => {
     assert.equal(summarize(days(30), TODAY, ago(40), false).verdict, 'unused');
 });
 
+test('deployedAt as stored (milliseconds) is understood', () => {
+    assert.equal(summarize(days(30), TODAY, Date.parse(ago(40)), false).verdict, 'unused');
+});
+
 test('no visitor in 30 days on a site published 10 days ago is active', () => {
     assert.equal(summarize(days(30), TODAY, ago(10), false).verdict, 'active');
 });

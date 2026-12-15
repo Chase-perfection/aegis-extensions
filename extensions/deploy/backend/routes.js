@@ -66,6 +66,8 @@ const previews = require('./previews');
 const selfSignedCert = require('./selfSignedCert');
 const caDistribution = require('./caDistribution');
 const certMaintenance = require('./certMaintenance');
+const usageService = require('./usageService');
+const usageStore = require('./usageStore');
 const runtime = require('./runtime');
 const shots = require('./shots');
 const siteIcon = require('./siteIcon');
@@ -726,6 +728,17 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         // trust GPO when a tenant turned it on. `trustedRoot` is core's, absent
         // on an Aegis that predates it: rotation then still runs, unpublished.
         certMaintenance.startCertMaintenance({ pathsFor, tenantsRoot, trustedRoot, restartSite: restartSiteFor });
+        // Health probe and usage figures, once a minute. A project being built
+        // or draining is not probed: the page it shows then says nothing about
+        // whether the site works.
+        usageService.startUsage({
+            pathsFor,
+            tenantsRoot,
+            portOf: (p) => p.port,
+            securePort: servesSecurely,
+            isBusy: (slug, id) => runtime.isDraining(slug, id) ||
+                runs.listForProject(slug, id).some((r) => r.status === 'pending' || r.status === 'running')
+        });
         // Injecte une fois au montage : `deployNow` lit `writableDb` en variable
         // de module, pas en argument, pour que ses cinq appelants (quatre routes
         // et le sweep du poller) ne puissent pas l'oublier. Voir deployService.js.
@@ -1183,6 +1196,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         allowedUsers: usersOfProject(p),
         audience: audienceOfProject(p),
         tls: tlsView(p),
+        // Last probe and the usage summary, both computed on the usage tick:
+        // the list reads memory, never a day file.
+        health: usageService.healthFor(req.tenant.slug, p.id),
+        usage: usageService.usageFor(req.tenant.slug, p.id),
+        goal: p.goal || null,
         envCount: projectEnv.list(p).length,
         spaFallback: !!p.spaFallback,
         // What the site says to its visitors. Always the full list, the two
@@ -1244,6 +1262,20 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 .sort((a, b) => (b.deployedAt || 0) - (a.deployedAt || 0))
         }));
         res.json({ success: true, projects });
+    });
+
+    /**
+     * The day records of one project, for the Performance pane. Counters only:
+     * the visitor fingerprints stay on disk and never leave the server.
+     */
+    const STATS_PERIODS = ['30', '90', '365'];
+    router.get('/api/deploy/projects/:id/stats', requireOptIn, (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        const days = String(req.query.days || '');
+        if (!STATS_PERIODS.includes(days)) return res.status(400).json({ success: false, error: 'bad_days' });
+        const today = usageService.dateOf(Date.now());
+        res.json({ success: true, days: usageStore.readDays(req.tenantPaths, project.id, today, Number(days)) });
     });
 
     /**
@@ -2179,6 +2211,13 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 patch.migrationsDir = projectSettings.resolveMigrationsDir(body.migrationsDir);
             } catch (e) {
                 return res.status(400).json({ success: false, error: 'bad_migrations_dir' });
+            }
+        }
+        if ('goal' in body) {
+            try {
+                patch.goal = projectSettings.resolveGoal(body.goal);
+            } catch (e) {
+                return res.status(400).json({ success: false, error: 'bad_goal' });
             }
         }
 

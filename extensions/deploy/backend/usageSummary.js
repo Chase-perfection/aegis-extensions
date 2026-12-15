@@ -39,7 +39,8 @@ function summarize(days, today, deployedAt, hasGoal) {
     if (trendPct !== null) trend = trendPct >= TREND_FLAT_PCT ? 'up' : trendPct <= -TREND_FLAT_PCT ? 'down' : 'flat';
 
     const withDisk = days.filter((d) => d.diskMb);
-    const publishedMs = deployedAt ? Date.parse(deployedAt) : NaN;
+    // Stored as milliseconds by deployService; an ISO string is read too.
+    const publishedMs = typeof deployedAt === 'number' ? deployedAt : deployedAt ? Date.parse(deployedAt) : NaN;
     const publishedLongAgo = Number.isFinite(publishedMs) &&
         Date.parse(today + 'T23:59:59Z') - publishedMs > UNUSED_DAYS * 86400e3;
 
