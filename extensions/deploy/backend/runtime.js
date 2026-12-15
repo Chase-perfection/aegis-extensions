@@ -37,7 +37,7 @@ const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const machineStore = require('./machineStore');
 const hostTools = require('./build/hostTools');
@@ -272,7 +272,7 @@ async function waitHealthy(port, { timeoutMs, intervalMs, alive, sleep } = {}) {
  */
 async function startProcess({ dir, account, startCmd, port, env, spawn, report, dataDir, proxyKey }) {
     const say = report || { stage() { }, log() { } };
-    const child = (spawn || spawnSandboxed)({ dir, account, startCmd, port, env, dataDir, proxyKey });
+    const child = await (spawn || spawnSandboxed)({ dir, account, startCmd, port, env, dataDir, proxyKey });
 
     let exited = false;
     let exitInfo = null;
@@ -393,6 +393,13 @@ function stop(slug, projectId) {
  * the same way, as one JSON blob, and pwsh drops both from its own environment
  * before it starts anything.
  */
+/** icacls off the event loop. Rejects on a non-zero exit, as execFileSync threw. */
+function icacls(args) {
+    return new Promise((resolve, reject) => {
+        execFile('icacls', args, { windowsHide: true }, (err) => (err ? reject(err) : resolve()));
+    });
+}
+
 /**
  * Lets the runtime account read the folder it is about to run in.
  *
@@ -410,11 +417,14 @@ function stop(slug, projectId) {
  * `icacls /grant` on a right the account already has is a no-op, and a folder
  * that was replaced by a publish has lost the grant the last one had.
  */
-function grantAccess(dir, account) {
+async function grantAccess(dir, account) {
     if (process.platform !== 'win32') return;
     try {
-        execFileSync('icacls', [dir, '/grant', `${account}:(OI)(CI)(RX)`, '/T', '/C', '/Q'],
-            { windowsHide: true, stdio: 'ignore' });
+        // Not execFileSync: `/T` walks every file of the release, node_modules
+        // included, and on a 14,000-file site that held the backend for a
+        // minute at every start, which an operator met as a frozen dashboard
+        // after opening a network address or saving a variable.
+        await icacls([dir, '/grant', `${account}:(OI)(CI)(RX)`, '/T', '/C', '/Q']);
     } catch (e) {
         throw Object.assign(
             new Error(`could not give ${account} read access to ${dir}: ${e.message}`),
@@ -437,11 +447,10 @@ function grantAccess(dir, account) {
  * executes arbitrary scripts from a branch's whole dependency tree, and that is
  * the threat the sandbox pool exists for.
  */
-function grantData(dir, account) {
+async function grantData(dir, account) {
     if (process.platform !== 'win32') return;
     try {
-        execFileSync('icacls', [dir, '/grant', `${account}:(OI)(CI)(M)`, '/T', '/C', '/Q'],
-            { windowsHide: true, stdio: 'ignore' });
+        await icacls([dir, '/grant', `${account}:(OI)(CI)(M)`, '/T', '/C', '/Q']);
     } catch (e) {
         throw Object.assign(
             new Error(`could not give ${account} write access to ${dir}: ${e.message}`),
@@ -466,7 +475,7 @@ function homeDirFor(dir, port) {
     return path.join(projectDir, 'run-home', String(port));
 }
 
-function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey }) {
+async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey }) {
     const secret = machineStore.getBuildAccountSecret(account);
     if (!secret) {
         throw Object.assign(
@@ -503,9 +512,9 @@ function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey }
 
     const homeDir = homeDirFor(dir, port);
     fs.mkdirSync(homeDir, { recursive: true });
-    grantAccess(dir, account);
-    grantData(homeDir, account);
-    if (dataDir) grantData(dataDir, account);
+    await grantAccess(dir, account);
+    await grantData(homeDir, account);
+    if (dataDir) await grantData(dataDir, account);
 
     // `spawn` and not `execFile`: execFile buffers stdout for a callback and
     // kills the child once maxBuffer fills, and a server logs for as long as it

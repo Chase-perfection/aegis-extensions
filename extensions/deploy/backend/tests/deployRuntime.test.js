@@ -262,9 +262,9 @@ test('stop removes the proxy port and key together', async () => {
     }
 });
 
-test('the proxy key reaches only the child JSON environment and cannot be overridden', (t) => {
+test('the proxy key reaches only the child JSON environment and cannot be overridden', async (t) => {
     const originalSpawn = childProcess.spawn;
-    const originalExecFileSync = childProcess.execFileSync;
+    const originalExecFile = childProcess.execFile;
     const originalSecret = machineStore.getBuildAccountSecret;
     let launch = null;
 
@@ -272,7 +272,9 @@ test('the proxy key reaches only the child JSON environment and cannot be overri
         launch = { file, args, options };
         return new EventEmitter();
     };
-    childProcess.execFileSync = () => {};
+    // The ACL grants: icacls, asynchronous so a large release does not hold
+    // the backend. Answered at once here.
+    childProcess.execFile = (file, args, options, cb) => { setImmediate(() => cb(null)); };
     machineStore.getBuildAccountSecret = () => 'account-password';
     const hostTools = require('../build/hostTools');
     const realToolDirs = hostTools.toolDirs;
@@ -282,7 +284,7 @@ test('the proxy key reaches only the child JSON environment and cannot be overri
     const isolatedRuntime = require('../runtime');
     t.after(() => {
         childProcess.spawn = originalSpawn;
-        childProcess.execFileSync = originalExecFileSync;
+        childProcess.execFile = originalExecFile;
         machineStore.getBuildAccountSecret = originalSecret;
         delete require.cache[require.resolve('../runtime')];
     });
@@ -293,7 +295,7 @@ test('the proxy key reaches only the child JSON environment and cannot be overri
     fs.mkdirSync(current);
 
     const proxyKey = 'server-generated-proxy-key';
-    isolatedRuntime.spawnSandboxed({
+    await isolatedRuntime.spawnSandboxed({
         dir: current, account: 'run-a', startCmd: 'node server.js', port: 3200,
         env: { AEGIS_PROXY_KEY: 'forged-project-value', PUBLIC_SETTING: 'visible', PYTHONPATH: 'D:\\extra' },
         proxyKey
