@@ -1,0 +1,5 @@
+#!/bin/sh
+# Refuse a commit that brings in a name from the development context.
+# See .githooks/context-guard.
+root=$(git rev-parse --show-toplevel) || exit 1
+exec sh "$root/.githooks/context-guard" staged

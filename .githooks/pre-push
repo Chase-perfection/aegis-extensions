@@ -1,5 +1,6 @@
 #!/bin/sh
 # Refuse a push to main that leaves a fix stranded on a branch.
+# Refuse any push whose tree names the development context (context-guard).
 #
 # Versioned here rather than in .git/hooks so it survives a reclone. Point git
 # at this directory once per clone:
@@ -11,6 +12,9 @@
 root=$(git rev-parse --show-toplevel) || exit 1
 
 while read -r _local_ref local_sha remote_ref _remote_sha; do
+  # Every push, any branch: no tracked file may name the development context.
+  case "$local_sha" in 0000000000000000000000000000000000000000) continue ;; esac
+  sh "$root/.githooks/context-guard" tree "$local_sha" || exit 1
   if [ "$remote_ref" = "refs/heads/main" ]; then
     if ! sh "$root/.githooks/stranded-fixes" "$local_sha" main; then
       echo "" >&2

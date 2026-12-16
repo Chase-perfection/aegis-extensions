@@ -1,0 +1,49 @@
+#!/bin/sh
+# Refuse text that names the context Aegis is developed in: a person, a
+# company, a server address, a site, a domain. The product is generic, and a
+# rule written in a guide did not keep those names out of a public repository.
+#
+# The terms are not in this repository, since listing them here would publish
+# them. They live on the developer's machine, one extended regex per line,
+# matched without case, `#` for comments:
+#
+#     ~/.config/aegis/context-terms.txt   (or the path in $AEGIS_CONTEXT_TERMS)
+#
+# With no list, nothing is checked and one line says so.
+#
+#     context-guard staged       the files a commit adds or changes (pre-commit)
+#     context-guard tree <rev>   every tracked file at <rev> (pre-push)
+#
+# A hit is fixed by an invented value: jdoe / Jane Doe, corp.local,
+# 192.168.1.20, intranet. The same hooks ship in the Aegis and the extensions
+# repositories.
+
+list="${AEGIS_CONTEXT_TERMS:-$HOME/.config/aegis/context-terms.txt}"
+if [ ! -f "$list" ]; then
+  echo "context-guard: no term list at $list, nothing checked." >&2
+  exit 0
+fi
+pattern=$(tr -d '\r' < "$list" | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | paste -sd'|' -)
+[ -n "$pattern" ] || exit 0
+
+case "$1" in
+  staged)
+    hits=$(git diff --cached --name-only -z --diff-filter=ACMR \
+      | xargs -0 -r git grep --cached -nIiE "$pattern" --)
+    where="the staged files"
+    ;;
+  tree)
+    hits=$(git grep -nIiE "$pattern" "$2" -- .)
+    where="$2"
+    ;;
+  *)
+    echo "usage: context-guard staged | context-guard tree <rev>" >&2
+    exit 2
+    ;;
+esac
+
+[ -z "$hits" ] && exit 0
+echo "context-guard: $where name the development context:" >&2
+echo "$hits" | cut -c1-200 >&2
+echo "Replace each with an invented value (jdoe, corp.local, 192.168.1.20)." >&2
+exit 1
