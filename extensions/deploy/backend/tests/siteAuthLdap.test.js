@@ -402,10 +402,10 @@ test('the whole chain: an anonymous visitor is stopped, a real directory account
 
 test('the site session keeps the exact sAMAccountName returned by the directory', async (t) => {
     const { port } = await scaffold(t, {
-        allowedGroups: [], accountName: 'paul', directoryLogin: 'PVue'
+        allowedGroups: [], accountName: 'jdoe', directoryLogin: 'JDoe'
     });
 
-    const { posted } = await login(port, 'paul', 'alice-pw', '/');
+    const { posted } = await login(port, 'jdoe', 'alice-pw', '/');
     const session = cookieFrom(posted, COOKIES.session);
     assert.ok(session);
 
@@ -413,14 +413,14 @@ test('the site session keeps the exact sAMAccountName returned by the directory'
         path: '/__aegis/whoami', headers: { Cookie: COOKIES.session + '=' + session }
     });
     assert.strictEqual(whoami.status, 200);
-    assert.strictEqual(JSON.parse(whoami.body).login, 'PVue');
+    assert.strictEqual(JSON.parse(whoami.body).login, 'JDoe');
 });
 
 test('revalidation updates a canonical login and preserves it when LDAP later omits the attribute', async (t) => {
     const { port } = await scaffold(t, {
-        allowedGroups: [], accountName: 'paul', directoryLogin: 'PVue', revalidateMinutes: 1
+        allowedGroups: [], accountName: 'jdoe', directoryLogin: 'JDoe', revalidateMinutes: 1
     });
-    const { posted } = await login(port, 'paul', 'alice-pw', '/');
+    const { posted } = await login(port, 'jdoe', 'alice-pw', '/');
     const session = cookieFrom(posted, COOKIES.session);
     assert.ok(session);
 
@@ -439,20 +439,20 @@ test('revalidation updates a canonical login and preserves it when LDAP later om
     let lookupUsername = '';
     siteAuth._setLookup((config, username) => {
         lookupUsername = username;
-        return { ok: true, login: 'PVUE', groups: [] };
+        return { ok: true, login: 'JDOE', groups: [] };
     });
     skew += 2 * 60 * 1000;
     await visit();
     await settle();
-    assert.strictEqual(lookupUsername, 'paul',
+    assert.strictEqual(lookupUsername, 'jdoe',
         'revalidation keeps the submitted identifier in case the configured filter is not sAMAccountName');
-    assert.strictEqual((await whoami()).login, 'PVUE', 'a fresh canonical spelling replaces the old one');
+    assert.strictEqual((await whoami()).login, 'JDOE', 'a fresh canonical spelling replaces the old one');
 
     siteAuth._setLookup(() => ({ ok: true, groups: [] }));
     skew += 2 * 60 * 1000;
     await visit();
     await settle();
-    assert.strictEqual((await whoami()).login, 'PVUE', 'an omitted attribute does not erase a valid login');
+    assert.strictEqual((await whoami()).login, 'JDOE', 'an omitted attribute does not erase a valid login');
 });
 
 test('a write the directory refuses to search for is a 503, and the session survives', async (t) => {

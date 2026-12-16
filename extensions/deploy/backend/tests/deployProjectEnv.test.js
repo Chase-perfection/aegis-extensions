@@ -3,7 +3,7 @@
  * the value sits when nobody is looking at it, and which build sees it.
  *
  * Three things here fail quietly if they break. A value stored in clear is a
- * secret in a JSON file inside a OneDrive-synchronised tree. A key that
+ * secret in a JSON file that any synchronised or backed-up copy carries. A key that
  * shadows the sandbox baseline (`PATH`, `ComSpec`) is a build escaping the
  * restriction it was given. And a preview-only value leaking into a production
  * build is the wrong database in front of the wrong people.

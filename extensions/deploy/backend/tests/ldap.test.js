@@ -405,7 +405,7 @@ function userEntry() {
         dn: 'CN=Alice Martin,OU=Users,DC=corp,DC=local',
         attrs: {
             memberOf: [LONG_GROUP, 'CN=Deploy Readers,OU=Groups,DC=corp,DC=local', 'CN=Everyone,DC=corp,DC=local'],
-            sAMAccountName: ['PVue'],
+            sAMAccountName: ['JDoe'],
             displayName: ['Alice Martin'],
             cn: ['Alice Martin']
         }
@@ -584,7 +584,7 @@ test('verify binds, searches, re-binds, and returns the groups it already read',
 
     assert.strictEqual(out.ok, true);
     assert.strictEqual(out.dn, 'CN=Alice Martin,OU=Users,DC=corp,DC=local');
-    assert.strictEqual(out.login, 'PVue', 'the directory account spelling is returned verbatim');
+    assert.strictEqual(out.login, 'JDoe', 'the directory account spelling is returned verbatim');
     assert.strictEqual(out.displayName, 'Alice Martin');
     assert.deepStrictEqual(out.groups, [
         LONG_GROUP,
@@ -1545,7 +1545,7 @@ test('lookup reads the groups with the service account and never binds as the us
     assert.deepStrictEqual(fake.errors, []);
     assert.strictEqual(out.ok, true);
     assert.strictEqual(out.dn, USER_DN);
-    assert.strictEqual(out.login, 'PVue', 'lookup keeps the account spelling returned by the directory');
+    assert.strictEqual(out.login, 'JDoe', 'lookup keeps the account spelling returned by the directory');
     assert.strictEqual(out.displayName, 'Alice Martin');
     assert.deepStrictEqual(out.groups, [
         LONG_GROUP,
@@ -1569,7 +1569,7 @@ test('lookup omits login when the directory omits sAMAccountName', async (t) => 
     const fake = await startFake({ entries: [entry] });
     t.after(() => fake.close());
 
-    const out = await ldap.lookup(Object.assign({ url: fake.url }, SEARCH_CONFIG), 'paul');
+    const out = await ldap.lookup(Object.assign({ url: fake.url }, SEARCH_CONFIG), 'jdoe');
     assert.strictEqual(out.ok, true);
     assert.strictEqual(Object.prototype.hasOwnProperty.call(out, 'login'), false,
         'callers can distinguish an absent directory value from a fabricated one');

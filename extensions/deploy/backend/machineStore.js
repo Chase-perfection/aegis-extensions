@@ -55,9 +55,9 @@ const ALGO = 'aes-256-gcm';
 /**
  * Where the GitHub App key lives. Never inside the repository.
  *
- * The workspace rule is that no secret sits in the project tree even when
- * gitignored, because this tree is synchronised by OneDrive and a `.gitignore`
- * does not stop a leak through sharing or a backup. The encryption key would
+ * No secret sits in the project tree, even gitignored: a folder that is
+ * synchronised, shared or backed up copies it, and a `.gitignore` does not
+ * stop that. The encryption key would
  * travel next to the ciphertext, so encryption buys nothing against that.
  *
  * Order: an explicit data root wins, then the platform's machine-wide app data

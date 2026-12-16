@@ -8,7 +8,7 @@
 
 **Tech Stack:** JS natif sans bundler ni bibliothèque, CSS sur les variables du design system du cœur, `node:test`, banc puppeteer du cœur pour le test de page.
 
-**Spécification:** `docs/plans/2026-09-30-account-tiering-conception.md`. Maquette : « Arbre des comptes », un export d'outil de design validé par Paul, gardé hors des dépôts.
+**Spécification:** `docs/plans/2026-09-30-account-tiering-conception.md`. Maquette : « Arbre des comptes », un export d'outil de design validé, gardé hors des dépôts.
 
 ---
 
@@ -20,7 +20,7 @@ lirait. Le code a été écrit et testé avant ce plan, dans un prototype, puis 
 dans le dépôt par copie de fichiers. Ce document garde ce qu'un code ne dit pas :
 les décisions, les écarts avec la maquette, ce que les tests couvrent ou non.
 
-## Décisions validées par Paul le 2026-10-01
+## Décisions validées le 2026-10-01
 
 | Sujet | Décision |
 |---|---|
@@ -128,13 +128,13 @@ Les tâches 1 à 3 décrivent la pose telle qu'elle a été faite ; la section
   en dur, `@keyframes`, chemin absolu, nom réel.
 - [ ] Relecture de qualité par un agent, corrections, nouvelle relecture.
 
-### Task 5: Essai à l'écran, avec Paul
+### Task 5: Essai à l'écran
 
 Ce que les tests ne couvrent pas : le glisser à la souris, la molette, le
 presse-papiers, le relevé toutes les 2 s, le 403 réel, et l'allure générale.
 
 - [ ] Jonction `C:\ProgramData\Aegis\extensions\account-tiering` vers le
-  dossier de l'extension, puis redémarrage du backend par Paul.
+  dossier de l'extension, puis redémarrage du backend par un administrateur.
 - [ ] La carte « Arbre des comptes » apparaît sous Gestion du parc, la page
   s'ouvre sur « aucune analyse ».
 - [ ] Sans collecteur (livraison 2), « Relancer l'analyse » finit en échec avec
@@ -173,8 +173,8 @@ sans lui, 114 réussis et les 4 fichiers de page sautés.
 
 La livraison 2, `collect/collect-tiering.ps1`, n'existe pas. Le 2026-10-01, la
 session qui a écrit ce plan ne l'a pas produite : sa réponse a été arrêtée par
-un filtre de sécurité pendant qu'elle rédigeait ce script, et elle a indiqué à
-Paul ne pas pouvoir l'écrire dans cette session. Paul en a besoin.
+un filtre de sécurité pendant qu'elle rédigeait ce script, et elle a indiqué ne pas
+pouvoir l'écrire dans cette session. Il reste nécessaire.
 
 Ce qui l'attend déjà : le format des faits (conception, « Collecte »), le
 lanceur `backend/runner.js` (arguments, lignes `AT-ERROR <code>`, code de

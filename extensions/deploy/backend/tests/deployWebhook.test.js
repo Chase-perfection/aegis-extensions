@@ -77,14 +77,14 @@ test('a branch push parses', () => {
   const p = parsePush({
     ref: 'refs/heads/main',
     after: sha,
-    head_commit: { message: 'fix the thing\n\nlonger body', author: { name: 'Paul' } },
+    head_commit: { message: 'fix the thing\n\nlonger body', author: { name: 'Jane' } },
     repository: { full_name: 'me/site' },
     installation: { id: 42 }
   });
   assert.strictEqual(p.branch, 'main');
   assert.strictEqual(p.sha, sha);
   assert.strictEqual(p.message, 'fix the thing');   // first line only
-  assert.strictEqual(p.author, 'Paul');
+  assert.strictEqual(p.author, 'Jane');
   assert.strictEqual(p.repoFullName, 'me/site');
   assert.strictEqual(p.installationId, 42);
 });

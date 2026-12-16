@@ -65,4 +65,23 @@ function resolveMigrationsDir(raw) {
     return migrationsDir;
 }
 
-module.exports = { resolveDbFile, resolveMigrationsDir };
+/**
+ * The end step of a project's visitor journey, as its owner declares it: a
+ * method and a path, exact or, ending in `*`, a prefix. Empty clears it.
+ * Throws on anything else; the route answers `bad_goal`.
+ */
+const GOAL_METHODS = ['GET', 'POST'];
+function resolveGoal(value) {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value !== 'object' || Array.isArray(value)) throw new Error('goal must be an object');
+    const method = String(value.method || '').toUpperCase();
+    const goalPath = typeof value.path === 'string' ? value.path.trim() : '';
+    if (!goalPath) return null;
+    if (!GOAL_METHODS.includes(method)) throw new Error('goal method');
+    if (!goalPath.startsWith('/') || goalPath.length > 200) throw new Error('goal path');
+    if (/[\u0000-\u001f\u007f]/.test(goalPath)) throw new Error('goal path control character');
+    if (goalPath.slice(0, -1).includes('*')) throw new Error('goal path wildcard');
+    return { method, path: goalPath };
+}
+
+module.exports = { resolveDbFile, resolveMigrationsDir, resolveGoal };

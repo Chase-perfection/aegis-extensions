@@ -29,6 +29,7 @@ const runs = require('./runs');
 const runStore = require('./runStore');
 const runtime = require('./runtime');
 const firewall = require('./firewall');
+const usageService = require('./usageService');
 
 /** How long a preview survives with no commit and no visitor. */
 const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -100,6 +101,7 @@ function remove({ slug, tenantPaths, projectId }) {
     siteAuth.invalidate(slug, projectId);
     siteAuth.dropSessions(slug, projectId);
     siteAuth.dropFailures(slug, projectId);
+    usageService.drop(slug, projectId);
     siteConfig.invalidate(slug, projectId);
     siteConfig.forgetRoot(projectStore.currentDir(tenantPaths, projectId));
     runs.dropProject(slug, projectId);

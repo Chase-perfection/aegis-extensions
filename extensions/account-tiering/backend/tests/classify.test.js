@@ -54,8 +54,8 @@ test('ouMatches only on an RDN boundary, case-insensitive', () => {
 });
 
 test('a name glob treats * and ? as wildcards and every other character literally', () => {
-    const yes = [['paul-adm', '*-adm'], ['PAUL-ADM', '*-adm'], ['t0-a', 't0-?'], ['a.b', 'a.b'], ['svc(x)', 'svc(x)']];
-    const no = [['paul-adm2', '*-adm'], ['paul.adm', '*-adm'], ['t0-ab', 't0-?'], ['axb', 'a.b'], ['xpaul-adm', 'paul-adm']];
+    const yes = [['jdoe-adm', '*-adm'], ['JDOE-ADM', '*-adm'], ['t0-a', 't0-?'], ['a.b', 'a.b'], ['svc(x)', 'svc(x)']];
+    const no = [['jdoe-adm2', '*-adm'], ['jdoe.adm', '*-adm'], ['t0-ab', 't0-?'], ['axb', 'a.b'], ['xjdoe-adm', 'jdoe-adm']];
     for (const [sam, glob] of yes) assert.ok(globMatch(glob, sam), `${glob} should match ${sam}`);
     for (const [sam, glob] of no) assert.ok(!globMatch(glob, sam), `${glob} should not match ${sam}`);
 });

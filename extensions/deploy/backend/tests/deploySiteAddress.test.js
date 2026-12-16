@@ -19,21 +19,21 @@ const nic = (address, extra) => Object.assign({ address, family: 'IPv4', interna
 const NICS = {
     'Loopback Pseudo-Interface 1': [nic('127.0.0.1', { internal: true, netmask: '255.0.0.0' })],
     'Ethernet 2': [nic('169.254.12.4', { netmask: '255.255.0.0' })],
-    Ethernet: [{ address: 'fe80::1', family: 'IPv6', internal: false }, nic('192.168.1.103')]
+    Ethernet: [{ address: 'fe80::1', family: 'IPv6', internal: false }, nic('192.168.1.20')]
 };
 
 test('every loopback spelling is a loopback', () => {
     for (const h of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', '::1', '[::1]']) {
         assert.strictEqual(isLoopback(h), true, h);
     }
-    for (const h of ['192.168.1.103', 'srv.corp.local', '10.0.0.5', '']) {
+    for (const h of ['192.168.1.20', 'srv.corp.local', '10.0.0.5', '']) {
         assert.strictEqual(isLoopback(h), false, h);
     }
 });
 
 test('a loopback host becomes the machine network address', () => {
     for (const h of ['127.0.0.1', 'localhost', '[::1]', '::1']) {
-        assert.strictEqual(shareableHost(h, NICS), '192.168.1.103', h);
+        assert.strictEqual(shareableHost(h, NICS), '192.168.1.20', h);
     }
 });
 

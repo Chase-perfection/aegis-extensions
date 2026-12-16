@@ -76,7 +76,7 @@ test('csvCell neutralises formulas, quotes separators, and leaves plain values a
     const cases = [
         ['=cmd|calc', "'=cmd|calc"], ['+1', "'+1"], ['-1', "'-1"], ['@x', "'@x"],
         ['a,b', '"a,b"'], ['a;b', '"a;b"'], ['a"b', '"a""b"'], ['CN=x,OU=y', '"CN=x,OU=y"'],
-        ['paul', 'paul'], [0, '0'], [null, ''], ['S-1-5-21-1-2-3-4', 'S-1-5-21-1-2-3-4'], ['été', 'été']
+        ['jdoe', 'jdoe'], [0, '0'], [null, ''], ['S-1-5-21-1-2-3-4', 'S-1-5-21-1-2-3-4'], ['été', 'été']
     ];
     for (const [input, expected] of cases) assert.strictEqual(csvCell(input), expected, String(input));
 });

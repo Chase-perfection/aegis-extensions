@@ -107,6 +107,14 @@
                                 </svg>
                                 <span data-i18n="deploy_nav_usage">Usage</span>
                             </a>
+                            <a class="dep-side-link" href="#performance" data-pane="performance">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                    <path d="M3 3v18h18" />
+                                    <path d="M7 15l4-4 3 3 5-6" />
+                                </svg>
+                                <span data-i18n="deploy_nav_performance">Performance</span>
+                            </a>
 
                             <!-- Above the rule: what a project owner opens every day.
                                  Below it: how this Aegis is wired to GitHub and who it
@@ -765,6 +773,13 @@
                             <div id="deploy-usage-pane"></div>
                         </section>
 
+                        <section class="dep-pane" data-pane="performance" hidden>
+                            <h1 class="dep-pane-title" data-i18n="deploy_nav_performance">Performance</h1>
+                            <p class="dep-body" data-i18n="deploy_perf_pane_body">Which published sites are still used.
+                                The ones nobody opens any more come first.</p>
+                            <div id="deploy-performance-pane"></div>
+                        </section>
+
                         <section class="dep-pane" data-pane="refusals" hidden>
                             <h1 class="dep-pane-title" data-i18n="deploy_refusals_title">Refusal states</h1>
                             <p class="dep-body" data-i18n="deploy_refusals_body">A refusal stops at the acceptance
@@ -781,6 +796,7 @@
     <script defer src="../src/js/common.js"></script>
     <script defer src="../src/js/navbar.js"></script>
     <script defer src="../src/js/deploy.js"></script>
+    <script defer src="../src/js/deploy-performance.js"></script>
     <!-- After deploy.js, which lends them its helpers, and in this order: the
          sentences, the guided setup, then the page that uses both. -->
     <script defer src="../src/js/deploy-storage-text.js"></script>
