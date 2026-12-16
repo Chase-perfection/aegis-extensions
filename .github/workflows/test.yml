@@ -17,14 +17,24 @@ jobs:
     # account. A green suite on Linux would be a green suite on a platform no
     # install uses.
     runs-on: windows-latest
+    # Both Node versions the field runs. The installer pins 24.24.0 since
+    # Aegis installer policy NodeVersionPolicy.cs moved to it, and refuses
+    # anything below 22.13 when it runs. A host installed earlier keeps 20.19.1
+    # until its installer runs again, and it can still install an extension
+    # whose minAppVersion predates that move. Drop 20.19.1 from the matrix the
+    # day every extension's minAppVersion requires a release that ships Node 24.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.19.1', '24.24.0']
     steps:
       - uses: actions/checkout@v4
 
-      # The version the Aegis installer pins. Testing on a newer one would pass
-      # syntax the field cannot run.
+      # Exact versions, not a range: a newer patch would pass syntax or
+      # behaviour the field cannot run.
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.19.1'
+          node-version: ${{ matrix.node }}
 
       # No `npm ci`, and no lockfile to need one: this repository has no
       # dependencies. The test command discovers every extension's suite by

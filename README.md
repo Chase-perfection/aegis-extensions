@@ -82,9 +82,11 @@ skip without one.
 `node --test` takes no arguments, so it walks the tree and finds both suites of
 every extension, `backend/tests/` and `frontend/tests/` alike. A new extension is
 tested the day its folder lands, with no glob to update. Concurrency is pinned to 4
-for the reason the Aegis suite pins it, and the version that matters is the one the
-installer pins, 20.19.1. CI runs it on Windows, because that is where an Aegis
-backend runs and where Deploy's PowerShell sandbox means anything.
+for the reason the Aegis suite pins it. CI runs it on both Node versions the field
+runs: 24.24.0, the one the installer pins today, and 20.19.1, which hosts installed
+before that keep until their installer runs again. It runs on Windows, because
+that is where an Aegis backend runs and where Deploy's PowerShell sandbox means
+anything.
 
 There are no dependencies, so there is nothing to install first.
 

@@ -63,7 +63,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.19.1'
+          node-version: '24.24.0'
 
       # `<id>-v<semver>`, split on the last `-v`. Refused rather than guessed at: a
       # tag this cannot read would publish assets under a name `build-index.mjs`
@@ -245,7 +245,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.19.1'
+          node-version: '24.24.0'
 
       - name: Read the tag
         id: tag
