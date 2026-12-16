@@ -1529,6 +1529,30 @@ deployment fails with `start_failed`, and the previous version keeps serving.
 | `ModuleNotFoundError: No module named '...'` / `Cannot find module '...'` above that line | A package the code imports was never installed into `current/`, or (Deploy 0.2.7 and older, Python script in a subfolder) was installed at the root where Python did not look | Add it to the requirements or `package.json` the install command reads, or fix the install command. If the install log shows it installed, update Deploy to 0.2.8, which puts the site root on `PYTHONPATH`. Installing it by hand on the server does not reach the runtime account |
 | `nothing answered on port ... within 60s` | The application runs but listens somewhere else | Listen on `PORT` and `HOST` from the environment |
 
+### When the process stops later, or does not start with Aegis
+
+Every 15 seconds Aegis compares the published process projects with the ones
+running, and starts what is missing. After a failed start, or a stop, it waits
+15 s, 30 s, 1 min, 2 min, 5 min, then 15 min between tries, and never gives up.
+Ten minutes up starts that count again. It leaves a project alone while a
+deployment or a storage switch holds it.
+
+The card reads "Restarting", then "Error" after three tries. The reason is in
+the application's own log, `sites/<id>/run-home/<port>/server.log`.
+
+At each start Aegis also checks the build accounts, which Windows logs as
+"explicit credentials used" (4648). From Aegis 1.0.18 Guardian ignores that
+event when all of it is Aegis: this server, the service's own account,
+PowerShell, and a build or runtime account. Any other use still raises it.
+
+Tests, run with `node --test` from the repository root:
+
+| File | What it checks |
+|---|---|
+| `backend/tests/keepRunning.test.js` | A site that failed at boot, or stopped, comes back; the wait grows and starts over; static, unpublished and held projects are left alone; a stop reaches a start in progress; two starts take turns |
+| `backend/tests/deployRuntime.test.js` | Two projects starting together never share an account; no synchronous `icacls /T` on a site tree, which froze Aegis at boot |
+| `frontend/tests/deploy-card-layout.test.js` | A site whose process is down never reads as live |
+
 ### Native Python pattern
 
 For a Python reports application, the Deploy project is the `aegis` branch of the
@@ -1825,6 +1849,7 @@ The order the rest arrives in, and what each one costs, is
 | Previews: expiry, the shared deletion | `backend/previews.js` |
 | The site listeners, the host-name router, the runtime proxy | `backend/siteServer.js` |
 | Application processes: ports, accounts, the flip | `backend/runtime.js` |
+| Putting back a process that is missing | `backend/keepRunning.js` |
 | What a process site declares and nothing installs | `backend/siteNeeds.js` |
 | The sandbox a process runs in | `backend/runtime/run-sandboxed-server.ps1` |
 | Routes and refusal codes | `backend/routes.js` |
