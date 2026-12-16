@@ -192,6 +192,55 @@ test('a new version takes over on the other slot, and the old one is dropped', a
     }
 });
 
+test('no permission change walks a site tree while the backend waits', () => {
+    // A site holds tens of thousands of files. A synchronous `icacls /T` on one
+    // froze Aegis for 34 s at boot and its database connection was dropped.
+    // keyAcl.js is the exception: it walks the secrets folder, a few files.
+    const root = path.join(__dirname, '..');
+    const sources = fs.readdirSync(root, { recursive: true }).map(String)
+        .filter((f) => f.endsWith('.js') && !f.startsWith('tests') && path.basename(f) !== 'keyAcl.js');
+    assert.ok(sources.includes('runtime.js'));
+    const blocking = /(?:execFileSync|spawnSync)\(\s*['"]icacls[^;]*['"]\/T['"]/;
+    assert.match("execFileSync('icacls', [dir, '/T'])", blocking);
+    for (const f of sources) {
+        assert.doesNotMatch(fs.readFileSync(path.join(root, f), 'utf8'), blocking, `${f} blocks the backend`);
+    }
+});
+
+test('two projects starting together never share an account', async () => {
+    const before = [process.env.AEGIS_DEPLOY_RUNTIME, process.env.AEGIS_RUNTIME_ACCOUNTS];
+    process.env.AEGIS_DEPLOY_RUNTIME = '1';
+    process.env.AEGIS_RUNTIME_ACCOUNTS = 'run-a,run-b';
+    const opened = {};
+    const start = (id, port, spawn) => runtime.restart({
+        slug: 'acme', project: { id, port }, dir: '.', startCmd: 'x', spawn, drainMs: 0,
+        prepare: async (account) => { opened[id] = account; }
+    });
+
+    try {
+        // What a boot does: every project at once, before any of them answers.
+        await Promise.all([
+            start('one', 3092, fakeSpawn({ body: 'one' })),
+            start('two', 3093, fakeSpawn({ body: 'two' }))
+        ]);
+        assert.deepStrictEqual(Object.values(opened).sort(), ['run-a', 'run-b'],
+            'the second start rewrote the firewall path of the first');
+        assert.strictEqual(runtime.accountFor('acme', 'one'), opened.one);
+
+        // A start that failed gives its account back.
+        runtime.stop('acme', 'two');
+        await assert.rejects(() => start('two', 3093, fakeSpawn({ answers: false })));
+        assert.strictEqual(runtime.accountFor('acme', 'three'), opened.two);
+    } finally {
+        runtime.stop('acme', 'one');
+        runtime.stop('acme', 'two');
+        if (before[0] === undefined) delete process.env.AEGIS_DEPLOY_RUNTIME;
+        else process.env.AEGIS_DEPLOY_RUNTIME = before[0];
+        if (before[1] === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS;
+        else process.env.AEGIS_RUNTIME_ACCOUNTS = before[1];
+    }
+});
+
 test('a version that never answers leaves the running one serving', async () => {
     const before = [process.env.AEGIS_DEPLOY_RUNTIME, process.env.AEGIS_RUNTIME_ACCOUNTS];
     process.env.AEGIS_DEPLOY_RUNTIME = '1';

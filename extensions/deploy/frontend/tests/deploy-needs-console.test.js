@@ -231,7 +231,7 @@ test('a run queued behind the previous version offers Deploy now in its console'
     try {
         await page.waitForSelector('#deploy-run-note #deploy-run-now', { timeout: 5000 });
         const note = await page.$eval('#deploy-run-note', (n) => n.textContent);
-        assert.match(note, /previous version is still serving/);
+        assert.match(note, /version précédente sert encore/);
     } finally {
         await close();
     }
@@ -247,8 +247,8 @@ test('the deployments list says why a run never started', async () => {
     try {
         await page.waitForSelector('#deploy-run-list .dep-listrow', { timeout: 5000 });
         const row = await page.$eval('#deploy-run-list .dep-listrow', (n) => n.textContent);
-        assert.match(row, /already running/);
-        assert.match(row, /Not started/);
+        assert.match(row, /déjà en cours/);
+        assert.match(row, /Non lancé/);
         assert.doesNotMatch(row, /Failed/);
     } finally {
         await close();

@@ -121,6 +121,16 @@ function portFor(sitePort, slot, sitesBase, range) {
 /** `<slug>/<projectId>` -> { slot, port, child, account, startedAt, proxyKey, sha }. */
 const running = new Map();
 
+/**
+ * Accounts taken by a start that has not answered yet, by project key.
+ *
+ * `running` learns about a process once it answers, seconds later. At boot every
+ * project starts at once, so without this two of them took the same account, and
+ * the second one's firewall path replaced the first one's: that project could no
+ * longer reach its database and stopped.
+ */
+const starting = new Map();
+
 /** `<slug>/<projectId>` -> the outgoing version, plus `since` and `lastSeen`. */
 const draining = new Map();
 
@@ -225,11 +235,13 @@ function ensureReaper() {
  * the refusal says so.
  */
 function accountFor(slug, projectId) {
-    const held = running.get(key(slug, projectId));
+    const k = key(slug, projectId);
+    const held = running.get(k);
     if (held) return held.account;
+    if (starting.has(k)) return starting.get(k);
 
     const names = accounts();
-    const taken = new Set(Array.from(running.values()).map((r) => r.account));
+    const taken = new Set([...Array.from(running.values()).map((r) => r.account), ...starting.values()]);
     const free = names.find((name) => !taken.has(name));
     if (!free) {
         throw Object.assign(
@@ -325,6 +337,16 @@ async function restart({ slug, project, dir, startCmd, env, spawn, report, drain
     const slot = previous && previous.slot === 0 ? 1 : 0;
     const port = portFor(project.port, slot);
     const account = accountFor(slug, project.id);
+    starting.set(k, account);
+    try {
+        return await startOn({ k, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account });
+    } finally {
+        starting.delete(k);
+    }
+}
+
+/** The rest of `restart`, once its account is reserved. */
+async function startOn({ k, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account }) {
     const proxyKey = crypto.randomBytes(32).toString('base64url');
 
     // What the host has to hold for this account before the process exists,

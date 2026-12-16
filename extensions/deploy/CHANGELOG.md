@@ -2,6 +2,24 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## 0.2.22
+
+- Restarting Aegis no longer takes a site down. Sites served by a process all
+  start at once, and two of them could be given the same runtime account; the
+  second one's network access then replaced the first one's, and the first could
+  no longer reach its database. Each start now reserves its account.
+- Publishing a site or starting its process no longer freezes Aegis. Setting the
+  permissions of a large site held the whole dashboard for up to half a minute,
+  long enough at boot for Postgres to drop the connection Aegis was opening.
+- A new project is on Projects and Environment variables as soon as it is
+  created, with its first build attached. Variables saved during a build are
+  kept when it ends.
+- A refused deployment says why and offers "Deploy now". "startCmd differ" shows
+  only when it really differs, and a save that takes long says Aegis is busy.
+- The create form's plan follows pasted and autofilled values.
+- Enter that confirms characters being composed (Japanese, Chinese, Korean) no
+  longer submits the form.
+
 ## 0.2.21
 
 - A repository written on Linux or macOS deploys even when it holds a file
