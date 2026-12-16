@@ -163,8 +163,8 @@ test('the gear appears once the backend offers it, and only then', async () => {
     });
     assert.deepStrictEqual(gear, {
       count: 1, href: '#project/site-a/storage', label: 'Stockage des données', hasIcon: true,
-      rightOfUrl: true, sameRow: true, tabs: 8
-    }, 'one gear, right of the address, and no ninth tab');
+      rightOfUrl: true, sameRow: true, tabs: 9
+    }, 'one gear, right of the address, and no tab of its own');
     await shot(page, '1-gear');
 
     // A tab change repaints the header. The gear must come back once, not twice.

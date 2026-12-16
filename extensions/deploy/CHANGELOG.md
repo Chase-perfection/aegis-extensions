@@ -2,6 +2,22 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## 0.2.24
+
+- Each published site says whether it is still used. The card shows Responding
+  or In error from a probe every minute, visitors over 7 days with an arrow
+  against the week before, returning visitors, finished journeys and
+  availability, and a verdict: Active, Declining or Unused.
+- The step that ends a journey (a method and a path) is declared in the project
+  settings.
+- A Performance pane ranks every site with the unused ones first, and shows one
+  site over 30, 90 or 365 days: visitors, bounce, journeys, availability,
+  response time and server errors, with a table of the figures. Each project
+  has the same charts in a Performance tab of its own.
+- Visitors are salted hashes, never addresses; robots are not counted; one file
+  per day per project, kept 396 days. `DEPLOY-CONTRACT.md` § "Is the site still
+  used" gives the rules and the limits. `AEGIS_DEPLOY_STATS_MS=0` turns it off.
+
 ## 0.2.23
 
 - A site served by a process comes back by itself. When it does not start with

@@ -174,7 +174,49 @@
             deploy_domains_name_waiting: '$1, not answering yet: shared listener off',
             deploy_run_not_started: 'Not started',
             deploy_save_slow: 'Still waiting for Aegis: a deployment or a restart is holding it. This updates when it answers.',
-            deploy_egress_restarting: 'Saved. The site is restarting with the new access; the previous version serves until the new one answers.'
+            deploy_egress_restarting: 'Saved. The site is restarting with the new access; the previous version serves until the new one answers.',
+            deploy_state_ok: 'Responding',
+            deploy_state_error: 'Erroring',
+            deploy_perf_verdict_active: 'Active',
+            deploy_perf_verdict_declining: 'Declining',
+            deploy_perf_verdict_unused: 'Unused',
+            deploy_perf_visitors_tip: 'Visitors over the last 7 days',
+            deploy_perf_trend_tip: '$1 visitors over the last 7 days, $2 the 7 days before',
+            deploy_perf_returning: '$1 returning',
+            deploy_perf_journeys: '$1 journeys',
+            deploy_perf_up: '$1 up',
+            deploy_perf_goal_title: 'Visitor journey',
+            deploy_perf_goal_help: 'The page or call that means a visitor finished. End with * to match a prefix.',
+            deploy_perf_goal_method: 'Method',
+            deploy_perf_goal_path: 'Path',
+            deploy_perf_goal_bad: 'That is not a path. It starts with /, and * may only end it.',
+            deploy_perf_goal_saved: 'Saved. Journeys count from now on.',
+            deploy_nav_performance: 'Performance',
+            deploy_perf_pane_body: 'Which published sites are still used. The ones nobody opens any more come first.',
+            deploy_perf_verdict_new: 'New',
+            deploy_perf_col_project: 'Site',
+            deploy_perf_col_verdict: 'Verdict',
+            deploy_perf_col_visitors30: 'Visitors, 30 days',
+            deploy_perf_col_date: 'Day',
+            deploy_perf_col_visitors: 'Visitors',
+            deploy_perf_col_returning: 'Returning',
+            deploy_perf_col_bounce: 'Bounce',
+            deploy_perf_col_journeys: 'Journeys',
+            deploy_perf_col_up: 'Availability',
+            deploy_perf_col_disk: 'Disk',
+            deploy_perf_mb: ' MB',
+            deploy_perf_back: 'All sites',
+            deploy_perf_days: '$1 days',
+            deploy_perf_empty: 'No data yet. Figures appear after the first visits.',
+            deploy_perf_table: 'Figures by day',
+            deploy_perf_chart_visitors: 'Visitors per day',
+            deploy_perf_chart_bounce: 'Bounce rate',
+            deploy_perf_chart_journeys: 'Finished journeys',
+            deploy_perf_chart_up: 'Availability',
+            deploy_perf_chart_latency: 'Response time',
+            deploy_perf_chart_errors: 'Server errors (5xx)',
+            deploy_perf_returning_short: 'Returning',
+            deploy_perf_new_short: 'New'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -326,7 +368,49 @@
             deploy_hostname_toast_off: 'Enregistré. $1 est réservé à ce site et répondra dès que l\'écouteur partagé sera allumé : les étapes sont sous Nom d\'hôte.',
             deploy_hostname_toast_on: 'Enregistré. $1 ouvrira ce site dès qu\'un enregistrement DNS le fera pointer vers ce serveur.',
             deploy_hostname_toast_cleared: 'Nom retiré. Le site répond sur son port uniquement.',
-            deploy_domains_name_waiting: '$1, ne répond pas encore : écouteur partagé éteint'
+            deploy_domains_name_waiting: '$1, ne répond pas encore : écouteur partagé éteint',
+            deploy_state_ok: 'Répond',
+            deploy_state_error: 'En erreur',
+            deploy_perf_verdict_active: 'Actif',
+            deploy_perf_verdict_declining: 'En baisse',
+            deploy_perf_verdict_unused: 'Inutilisé',
+            deploy_perf_visitors_tip: 'Visiteurs des 7 derniers jours',
+            deploy_perf_trend_tip: '$1 visiteurs sur les 7 derniers jours, $2 les 7 jours précédents',
+            deploy_perf_returning: '$1 reviennent',
+            deploy_perf_journeys: '$1 parcours',
+            deploy_perf_up: '$1 dispo',
+            deploy_perf_goal_title: 'Parcours visiteur',
+            deploy_perf_goal_help: 'La page ou l\'appel qui signifie qu\'un visiteur a terminé. Terminez par * pour accepter un préfixe.',
+            deploy_perf_goal_method: 'Méthode',
+            deploy_perf_goal_path: 'Chemin',
+            deploy_perf_goal_bad: 'Ce n\'est pas un chemin. Il commence par /, et * ne peut que le terminer.',
+            deploy_perf_goal_saved: 'Enregistré. Les parcours sont comptés à partir de maintenant.',
+            deploy_nav_performance: 'Performance',
+            deploy_perf_pane_body: 'Les sites publiés encore utilisés. Ceux que plus personne n\'ouvre passent en premier.',
+            deploy_perf_verdict_new: 'Nouveau',
+            deploy_perf_col_project: 'Site',
+            deploy_perf_col_verdict: 'Verdict',
+            deploy_perf_col_visitors30: 'Visiteurs, 30 jours',
+            deploy_perf_col_date: 'Jour',
+            deploy_perf_col_visitors: 'Visiteurs',
+            deploy_perf_col_returning: 'Reviennent',
+            deploy_perf_col_bounce: 'Rebond',
+            deploy_perf_col_journeys: 'Parcours',
+            deploy_perf_col_up: 'Disponibilité',
+            deploy_perf_col_disk: 'Disque',
+            deploy_perf_mb: ' Mo',
+            deploy_perf_back: 'Tous les sites',
+            deploy_perf_days: '$1 jours',
+            deploy_perf_empty: 'Pas encore de données. Les chiffres apparaissent après les premières visites.',
+            deploy_perf_table: 'Chiffres par jour',
+            deploy_perf_chart_visitors: 'Visiteurs par jour',
+            deploy_perf_chart_bounce: 'Taux de rebond',
+            deploy_perf_chart_journeys: 'Parcours complétés',
+            deploy_perf_chart_up: 'Disponibilité',
+            deploy_perf_chart_latency: 'Temps de réponse',
+            deploy_perf_chart_errors: 'Erreurs serveur (5xx)',
+            deploy_perf_returning_short: 'Reviennent',
+            deploy_perf_new_short: 'Nouveaux'
         }
     };
     (function mergeOwnStrings() {
@@ -435,7 +519,7 @@
 
     // --- Panes and the hash -----------------------------------------------
 
-    var PANES = ['projects', 'new', 'console', 'project', 'runs', 'env', 'domains', 'usage', 'github', 'auth', 'refusals'];
+    var PANES = ['projects', 'new', 'console', 'project', 'runs', 'env', 'domains', 'usage', 'performance', 'github', 'auth', 'refusals'];
 
     /** Which rail entry lights up for a pane that has no entry of its own. */
     var RAIL_FOR = { console: 'runs', project: 'projects', new: 'projects' };
@@ -502,6 +586,7 @@
         if (at.name === 'env') return renderEnvPane();
         if (at.name === 'domains') return renderDomainsPane();
         if (at.name === 'usage') return renderUsagePane();
+        if (at.name === 'performance') return renderPerformancePane(true);
         if (at.name === 'auth' && !authLoaded) return loadAuth();
         if (at.name === 'refusals') return renderRefusals();
         return undefined;
@@ -560,6 +645,7 @@
     var AG_KIND = {
         live: 'live', running: 'running', failed: 'error', down: 'error',
         restarting: 'running', stopped: 'error',
+        responding: 'live', erroring: 'error',
         idle: 'inactive', published: 'active', cancelled: 'stopped',
         pending: 'queued', done: 'active',
         ok: 'active', todo: 'update', blocked: 'error'
@@ -632,6 +718,9 @@
         if (p.lastSha && p.runtime === 'node' && p.running === false) {
             return p.relaunch && p.relaunch.attempts <= 3 ? 'restarting' : 'stopped';
         }
+        // The minute probe, once it has run: whether the site answers, which
+        // is what Live never said. Before the first probe, Live as before.
+        if (p.lastSha && p.health) return p.health.ok ? 'responding' : 'erroring';
         if (p.lastSha) return 'live';
         if (p.lastError) return 'failed';
         return 'idle';
@@ -639,6 +728,8 @@
 
     function stateLabel(state) {
         if (state === 'live') return tr('deploy_state_live', 'Live');
+        if (state === 'responding') return tr('deploy_state_ok', 'Responding');
+        if (state === 'erroring') return tr('deploy_state_error', 'Erroring');
         if (state === 'running') return tr('deploy_state_building', 'Building');
         if (state === 'failed') return tr('deploy_state_failed', 'Failed');
         if (state === 'down') return tr('deploy_state_down', 'Port closed');
@@ -2106,7 +2197,12 @@
         body.appendChild(el('p', 'dep-card-repo',
             p.repoFullName + ' · ' + p.branch +
             (p.lastSha ? ' · ' + p.lastSha.slice(0, 8) : '')));
-        body.appendChild(el('p', 'dep-card-when', deployedLabel(p)));
+        var when = el('p', 'dep-card-when', '');
+        when.appendChild(el('span', '', deployedLabel(p)));
+        var verdict = verdictBadge(p.usage);
+        if (verdict) when.appendChild(verdict);
+        body.appendChild(when);
+        if (p.usage) body.appendChild(usageLine(p.usage));
 
         if (state === 'down') {
             body.appendChild(el('p', 'dep-card-error',
@@ -2303,6 +2399,72 @@
      * from a minute ago land", and a clock time makes the reader do the
      * subtraction themselves.
      */
+    /** A number as the page's language writes it, or a dash when there is none. */
+    function figure(n, suffix) {
+        if (n === null || n === undefined) return '-';
+        var lang = document.documentElement.lang || undefined;
+        return Number(n).toLocaleString(lang) + (suffix || '');
+    }
+
+    var TREND_PATHS = {
+        up: ['M3 17l6-6 4 4 8-8', 'M14 7h7v7'],
+        down: ['M3 7l6 6 4-4 8 8', 'M14 17h7v-7'],
+        flat: ['M3 12h18', 'M17 8l4 4-4 4']
+    };
+
+    /**
+     * Usefulness verdict beside the publish date. None for a site with less
+     * than a week of figures: a verdict on three days would be a guess.
+     */
+    function verdictBadge(usage) {
+        if (!usage || !usage.verdict || usage.verdict === 'new') return null;
+        var labels = {
+            active: tr('deploy_perf_verdict_active', 'Active'),
+            declining: tr('deploy_perf_verdict_declining', 'Declining'),
+            unused: tr('deploy_perf_verdict_unused', 'Unused')
+        };
+        return el('span', 'dep-card-verdict is-' + usage.verdict, labels[usage.verdict] || usage.verdict);
+    }
+
+    /**
+     * The card's usage line: visitors over seven days and the week-on-week
+     * arrow, the returning share, finished journeys when the project declares
+     * a goal, and availability. Every figure is computed on the server tick.
+     */
+    function usageLine(u) {
+        var line = el('p', 'dep-card-usage');
+        function seg(cls) {
+            var s = el('span', 'dep-card-usage-seg' + (cls ? ' ' + cls : ''), '');
+            line.appendChild(s);
+            return s;
+        }
+
+        var visitors = seg('');
+        visitors.title = tr('deploy_perf_visitors_tip', 'Visitors over the last 7 days');
+        visitors.appendChild(icon(['M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M4 21a8 8 0 0 1 16 0']));
+        visitors.appendChild(el('span', 'dep-card-visitors', figure(u.visitors7)));
+
+        var trend = seg('');
+        var dir = u.trend || 'flat';
+        var arrow = icon(TREND_PATHS[dir]);
+        arrow.setAttribute('class', 'dep-card-trend is-' + dir);
+        trend.appendChild(arrow);
+        trend.appendChild(el('span', '', u.trendPct === null || u.trendPct === undefined
+            ? '-' : (u.trendPct > 0 ? '+' : '') + figure(u.trendPct, ' %')));
+        trend.title = tr('deploy_perf_trend_tip', '$1 visitors over the last 7 days, $2 the 7 days before')
+            .replace('$1', figure(u.visitors7)).replace('$2', figure(u.visitorsPrev7));
+
+        seg('').textContent = tr('deploy_perf_returning', '$1 returning')
+            .replace('$1', figure(u.returningPct, ' %'));
+        if (u.goalVisits7 !== null && u.goalVisits7 !== undefined) {
+            seg('dep-card-journeys').textContent = tr('deploy_perf_journeys', '$1 journeys')
+                .replace('$1', figure(u.goalVisits7));
+        }
+        seg('').textContent = tr('deploy_perf_up', '$1 up')
+            .replace('$1', figure(u.availability7, ' %'));
+        return line;
+    }
+
     function deployedLabel(p) {
         if (!p.deployedAt) return tr('deploy_never', 'Never published');
         return tr('deploy_published', 'Published $1').replace('$1', ago(p.deployedAt));
@@ -3077,6 +3239,8 @@
     var PROJECT_TABS = [
         { id: 'overview', labelKey: 'deploy_tab_overview', labelFallback: 'Overview', render: overviewTab, hiddenForPreview: false },
         { id: 'deployments', labelKey: 'deploy_tab_deployments', labelFallback: 'Deployments', render: deploymentsTab, hiddenForPreview: false },
+        // A preview is not measured.
+        { id: 'performance', labelKey: 'deploy_nav_performance', labelFallback: 'Performance', render: performanceTab, hiddenForPreview: true },
         { id: 'previews', labelKey: 'deploy_tab_previews', labelFallback: 'Previews', render: previewsPanel, hiddenForPreview: true },
         { id: 'env', labelKey: 'deploy_tab_env', labelFallback: 'Variables', render: envPanel, hiddenForPreview: false },
         // Shown on a preview too: a preview writes its own data folder, under
@@ -3129,9 +3293,13 @@
         // form under their hands, so a page already drawn for this project is
         // left where it is and only the header is repainted.
         var keep = !!p && !!storage && tab === 'storage' && body.getAttribute('data-storage') === p.id;
-        if (!keep) {
+        // The charts too: redrawing them would put the period somebody chose
+        // back to 30 days each time the list is refetched.
+        var keepCharts = !!p && tab === 'performance' && body.getAttribute('data-charts') === p.id;
+        if (!keep && !keepCharts) {
             body.textContent = '';
             body.removeAttribute('data-storage');
+            body.removeAttribute('data-charts');
         }
         if (tools) tools.textContent = '';
 
@@ -3165,9 +3333,18 @@
             return;
         }
 
+        if (keepCharts) return;
         var at = projectTabName(tab);
+        if (at === 'performance') body.setAttribute('data-charts', p.id);
         body.appendChild(projectTabBar(p, at));
         body.appendChild(tabById(at).render(p));
+    }
+
+    /** This site's own history, the charts the Performance pane opens on a row. */
+    function performanceTab(project) {
+        var box = el('div', 'dep-block');
+        if (window.DeployPerformance) window.DeployPerformance.site(box, performanceDeps(), project);
+        return box;
     }
 
     /**
@@ -3605,6 +3782,8 @@
             ssave.addEventListener('click', function () {
                 saveProjectSettings(project, fields, ssave, snote);
             });
+
+            goalSettings(wrap, project);
         }
 
         wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_nav_auth', 'Authentication')));
@@ -3709,6 +3888,82 @@
         row.appendChild(input);
         container.appendChild(row);
         return input;
+    }
+
+    /**
+     * The journey end step: the request that means a visitor finished what the
+     * site is for. Saved on its own button and sent alone, so it never resends
+     * the build fields above. An empty path clears it, and the card then shows
+     * no journeys.
+     */
+    function goalSettings(wrap, project) {
+        wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_perf_goal_title', 'Visitor journey')));
+        wrap.appendChild(el('p', 'dep-hint', tr('deploy_perf_goal_help',
+            'The page or call that means a visitor finished. End with * to match a prefix.')));
+
+        var form = el('div', 'dep-fields');
+        var mrow = el('label', 'dep-field');
+        mrow.setAttribute('for', 'deploy-goal-method');
+        mrow.appendChild(el('span', 'dep-label', tr('deploy_perf_goal_method', 'Method')));
+        var method = el('select', 'dep-input');
+        method.id = 'deploy-goal-method';
+        ['GET', 'POST'].forEach(function (m) {
+            var o = el('option', '', m);
+            o.value = m;
+            method.appendChild(o);
+        });
+        method.value = (project.goal && project.goal.method) || 'GET';
+        method.disabled = !isAdmin;
+        mrow.appendChild(method);
+        form.appendChild(mrow);
+        var path = settingsField(form, 'deploy-goal-path', tr('deploy_perf_goal_path', 'Path'),
+            project.goal ? project.goal.path : '');
+        path.placeholder = '/done';
+        wrap.appendChild(form);
+
+        var row = el('div', 'dep-branch-form');
+        var save = el('button', 'dep-btn dep-btn-small', tr('deploy_settings_save', 'Save'));
+        save.type = 'button';
+        save.id = 'deploy-goal-save';
+        save.disabled = !isAdmin;
+        row.appendChild(save);
+        wrap.appendChild(row);
+
+        var note = el('p', 'dep-note', '');
+        note.id = 'deploy-goal-note';
+        note.hidden = true;
+        wrap.appendChild(note);
+
+        save.addEventListener('click', function () {
+            var p = path.value.trim();
+            var goal = p ? { method: method.value, path: p } : null;
+            save.disabled = true;
+            note.hidden = false;
+            note.textContent = tr('deploy_auth_working', 'Saving.');
+            window.api('/api/deploy/projects/' + encodeURIComponent(project.id) + '/settings', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal: goal })
+            })
+                .then(function (r) { return readJson(r, 'settings'); })
+                .then(function (data) {
+                    save.disabled = !isAdmin;
+                    if (!(data && data.success)) {
+                        note.textContent = data && data.error === 'bad_goal'
+                            ? tr('deploy_perf_goal_bad', 'That is not a path. It starts with /, and * may only end it.')
+                            : settingsRefusal(data && data.error);
+                        return;
+                    }
+                    project.goal = goal;
+                    note.textContent = tr('deploy_perf_goal_saved', 'Saved. Journeys count from now on.');
+                })
+                .catch(function (e) {
+                    save.disabled = !isAdmin;
+                    note.textContent = tr('deploy_auth_unreachable',
+                        'Aegis did not answer. Check the backend is running, then reload this page.');
+                    console.error('[Deploy] goal failed:', e);
+                });
+        });
     }
 
     /** What the settings route refused, in the words the rest of the page uses. */
@@ -5352,6 +5607,23 @@
      * route: everything here is one field per project, and a second source for
      * it is a second thing to keep true.
      */
+    /**
+     * The Performance pane, drawn by deploy-performance.js. A refresh of the
+     * project list redraws the overview but leaves an open site's charts alone:
+     * pulling the reader back to the list on every refresh would make the
+     * charts unreadable.
+     */
+    function renderPerformancePane(force) {
+        var box = document.getElementById('deploy-performance-pane');
+        if (!box || !window.DeployPerformance) return;
+        if (!force && box.querySelector('.dep-perf-periods')) return;
+        window.DeployPerformance.render(box, performanceDeps());
+    }
+
+    function performanceDeps() {
+        return { tr: tr, el: el, readJson: readJson, projects: function () { return projects; } };
+    }
+
     function renderUsagePane() {
         var box = document.getElementById('deploy-usage-pane');
         if (!box) return;
@@ -7603,6 +7875,7 @@
                 else if (at.name === 'env') renderEnvPane();
                 else if (at.name === 'domains') renderDomainsPane();
                 else if (at.name === 'usage') renderUsagePane();
+                else if (at.name === 'performance') renderPerformancePane(false);
                 return undefined;
             });
     }
@@ -7802,6 +8075,7 @@
             if (at.name === 'env') renderEnvPane();
             if (at.name === 'domains') renderDomainsPane();
             if (at.name === 'usage') renderUsagePane();
+            if (at.name === 'performance') renderPerformancePane(false);
             if (authShown) authState(authShown);
         };
 

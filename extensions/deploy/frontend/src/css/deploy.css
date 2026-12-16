@@ -1128,7 +1128,51 @@ select.dep-input option:disabled {
     color: var(--ag-meta, var(--zinc-500));
     font-size: 11px;
     line-height: 1.5;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
 }
+
+/* Usefulness verdict, at the far end of the publish line. */
+.dep-card-verdict {
+    margin-left: auto;
+    font-family: var(--font-sans, inherit);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.dep-card-verdict.is-active { color: var(--risk-low); }
+.dep-card-verdict.is-declining { color: var(--risk-medium); }
+.dep-card-verdict.is-unused { color: var(--risk-critical); }
+
+/* Visitors, trend, returning share, journeys, availability: one wrapping line. */
+#deploy-view .dep-card-usage { margin: 6px 0 0; }
+.dep-card-usage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    /* A gap, not a dot: a separator would start the second line when it wraps. */
+    column-gap: var(--space-md);
+    font-family: var(--ag-font-mono, var(--font-mono));
+    color: var(--ag-meta, var(--zinc-500));
+    font-size: 11px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+.dep-card-usage-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    white-space: nowrap;
+}
+.dep-card-usage svg {
+    width: 12px;
+    height: 12px;
+    flex: none;
+}
+.dep-card-visitors { color: var(--text-main, inherit); font-weight: 600; }
+.dep-card-trend.is-up { color: var(--risk-low); }
+.dep-card-trend.is-down { color: var(--risk-critical); }
+.dep-card-trend.is-flat { color: var(--zinc-500); }
 
 .dep-card-error {
     color: var(--risk-critical);
@@ -2584,3 +2628,84 @@ button.dep-listrow {
 #deploy-view .dep-meta + .dep-hint {
     margin-top: var(--space-md);
 }
+
+/* Performance charts, in the pane and in a project's tab. Series colours validated with the dataviz checker:
+   blue and orange pass CVD separation in both modes; orange sits under 3:1 on
+   white, so every figure is also in the table under the charts. */
+.dep-perf-body {
+    --dep-series-1: #257de0;
+    --dep-series-2: #f47230;
+}
+.dep-perf-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+}
+.dep-perf-table th,
+.dep-perf-table td {
+    padding: var(--space-xs) var(--space-sm);
+    border-bottom: 1px solid var(--dep-line);
+    text-align: right;
+    white-space: nowrap;
+}
+.dep-perf-table th:first-child,
+.dep-perf-table td:first-child { text-align: left; }
+.dep-perf-table th { color: var(--zinc-500); font-weight: 600; }
+.dep-perf-row { cursor: pointer; }
+.dep-perf-row:hover,
+.dep-perf-row:focus-visible { background: var(--dep-sunken); outline: none; }
+.dep-perf-row.is-unused td:nth-child(2) { color: var(--risk-critical); }
+.dep-perf-row.is-declining td:nth-child(2) { color: var(--risk-medium); }
+.dep-perf-row.is-active td:nth-child(2) { color: var(--risk-low); }
+.dep-perf-overview { margin-top: var(--space-md); }
+.dep-perf-periods {
+    display: flex;
+    gap: var(--space-xs);
+    margin: var(--space-sm) 0 var(--space-md);
+}
+.dep-perf-periods [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.dep-perf-grid-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: var(--space-lg);
+}
+.dep-perf-chart { margin: 0; }
+.dep-perf-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.dep-perf-caption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    align-items: center;
+    margin-bottom: var(--space-xs);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+.dep-perf-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    font-weight: 400;
+    color: var(--zinc-500);
+}
+.dep-perf-key::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: currentColor;
+}
+.dep-perf-key.is-s1::before { background: var(--dep-series-1); }
+.dep-perf-key.is-s2::before { background: var(--dep-series-2); }
+.dep-perf-axis { stroke: var(--zinc-500); stroke-width: 1; }
+.dep-perf-grid { stroke: var(--dep-line); stroke-width: 1; stroke-dasharray: 2 3; }
+.dep-perf-tick { fill: var(--zinc-500); font-size: 10px; font-variant-numeric: tabular-nums; }
+.dep-perf-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dep-perf-line.is-s1, .dep-perf-dot.is-s1 { stroke: var(--dep-series-1); }
+.dep-perf-line.is-s2, .dep-perf-dot.is-s2 { stroke: var(--dep-series-2); }
+.dep-perf-dot { fill: var(--dep-surface); stroke-width: 2; }
+.dep-perf-bar.is-s1 { fill: var(--dep-series-1); }
+.dep-perf-bar.is-s2 { fill: var(--dep-series-2); }
+.dep-perf-details { margin-top: var(--space-lg); }
+.dep-perf-details summary { cursor: pointer; font-size: var(--text-sm); }
+.dep-perf-hit { fill: transparent; stroke: none; }

@@ -137,12 +137,13 @@ function firstHeading(page) {
   });
 }
 
-test('the tab strip lists all eight tabs, in order, each linking to its own hash, with one aria-current', async () => {
+test('the tab strip lists all nine tabs, in order, each linking to its own hash, with one aria-current', async () => {
   const { page, close } = await openPage(browser, detailUrl('project/site-a/deployments'), stubs([PROJECT]));
   try {
     const expected = [
       ['overview', 'Vue d\'ensemble'],
       ['deployments', 'Déploiements'],
+      ['performance', 'Performance'],
       ['previews', 'Prévisualisations'],
       ['env', 'Variables'],
       ['data', 'Données'],
@@ -151,7 +152,7 @@ test('the tab strip lists all eight tabs, in order, each linking to its own hash
       ['settings', 'Réglages']
     ];
     const tabs = await readTabs(page);
-    assert.strictEqual(tabs.length, 8, 'expected exactly eight tabs, got ' + tabs.length);
+    assert.strictEqual(tabs.length, 9, 'expected exactly nine tabs, got ' + tabs.length);
     tabs.forEach((tab, i) => {
       assert.strictEqual(tab.text, expected[i][1], 'tab ' + i + ' label');
       assert.strictEqual(tab.href, '#project/site-a/' + expected[i][0], 'tab ' + i + ' href');

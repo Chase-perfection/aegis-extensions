@@ -50,6 +50,13 @@ function project(over) {
   }, over || {});
 }
 
+// The widest usage line a card can carry: every segment, five-digit figures.
+const USAGE = {
+  visitors7: 142, visitorsPrev7: 120, trendPct: 18, trend: 'up', returningPct: 41,
+  goalVisits7: null, availability7: 99.9, visitors30: 500, bouncePct30: 30,
+  goalVisits30: null, availability30: 99.8, diskMb: 12, verdict: 'declining'
+};
+
 function stubs() {
   return {
     '/api/deploy/status': {
@@ -58,8 +65,10 @@ function stubs() {
       capabilities: { projects: true, builds: true, runtimes: true }
     },
     '/api/deploy/projects': { success: true, projects: [
-      project({ id: 'short', name: 'docs' }),
-      project({ id: 'long', name: LONG, protected: true, lastError: 'poll_failed', port: 3082 }),
+      project({ id: 'short', name: 'docs', health: { ok: true, at: Date.now(), ms: 40 }, usage: USAGE }),
+      project({ id: 'long', name: LONG, protected: true, lastError: 'poll_failed', port: 3082,
+        health: { ok: false, at: Date.now(), ms: 5000 }, goal: { method: 'POST', path: '/api/commande*' },
+        usage: Object.assign({}, USAGE, { visitors7: 12345, trendPct: -100, trend: 'down', goalVisits7: 9876, verdict: 'unused' }) }),
       project({ id: 'third', name: 'intranet', lastSha: null, port: null, url: null })
     ] },
     '/api/deploy/github/installations': { success: true, installations: [] },
@@ -93,6 +102,8 @@ function measure(page) {
         lock: lock ? box(lock) : null,
         // The line under the head: the link, or "port to assign" without one.
         under: box(c.querySelector('.dep-card-head').nextElementSibling),
+        usage: c.querySelector('.dep-card-usage') ? box(c.querySelector('.dep-card-usage')) : null,
+        verdict: c.querySelector('.dep-card-verdict') ? box(c.querySelector('.dep-card-verdict')) : null,
         buttons: buttons
       };
     });
@@ -138,6 +149,9 @@ for (const [width, expectCols] of [[1600, 3], [996, 2], [768, 2], [390, 1]]) {
 
       const long = m.cards.find((c) => c.lock);
       assert.ok(long, 'the protected card shows its badge');
+      assert.ok(long.usage, 'the usage line is drawn');
+      assert.ok(long.usage.right <= long.card.right, 'the usage line stays inside the card');
+      assert.ok(long.verdict && long.verdict.right <= long.card.right, 'the verdict stays inside the card');
       assert.ok(Math.abs((long.lock.top + long.lock.bottom) / 2 - (long.name.top + long.name.bottom) / 2) <= 4,
         'Protected sits on the name line');
       assert.strictEqual(long.nameCut, true, 'the long name is cut');
