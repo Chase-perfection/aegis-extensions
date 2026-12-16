@@ -149,3 +149,26 @@ for (const [width, expectCols] of [[1600, 3], [996, 2], [768, 2], [390, 1]]) {
     }
   });
 }
+
+test('a site whose process is down never reads as live', async () => {
+  const down = { runtime: 'node', running: false };
+  const map = Object.assign(stubs(), { '/api/deploy/projects': { success: true, projects: [
+    project({ id: 'up', name: 'up', runtime: 'node', running: true, relaunch: null }),
+    project(Object.assign({ id: 'back', name: 'back', relaunch: { attempts: 1, nextAt: null } }, down)),
+    project(Object.assign({ id: 'out', name: 'out', relaunch: { attempts: 4, nextAt: null } }, down))
+  ] } });
+  const { page, close } = await openPage(browser, server.url + '/pages/deploy.html#projects', map);
+  try {
+    await page.waitForSelector('#deploy-project-list .dep-card:nth-child(3)');
+    const seen = await page.$$eval('#deploy-project-list .dep-card', (cards) => Object.fromEntries(cards.map((c) => [
+      c.querySelector('.dep-card-name-text').textContent,
+      [c.querySelector('.dep-card-art').textContent.trim(), (c.querySelector('.dep-card-error') || {}).textContent || '']
+    ])));
+    assert.deepStrictEqual(seen.up, ['En ligne', '']);
+    assert.deepStrictEqual(seen.back, ['Redémarrage', '']);
+    assert.strictEqual(seen.out[0], 'En erreur');
+    assert.match(seen.out[1], /essayé 4 fois/);
+  } finally {
+    await close();
+  }
+});

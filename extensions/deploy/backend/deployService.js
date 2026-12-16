@@ -839,7 +839,7 @@ function releasesFor(tenantPaths, project) {
 /**
  * Starts the version a project already published, as it is on disk.
  *
- * What the boot does for every project, and what the storage switch does for
+ * What `keepRunning` does for every project, and what the storage switch does for
  * one after it changed where the data lives. No clone and no migration: the
  * caller knows the version is the one that was serving.
  */
@@ -855,45 +855,19 @@ function startCurrent({ slug, tenantPaths, project }) {
         sha: project.lastSha,
         dataDir: projectStore.ensureDataDir(tenantPaths, project.id),
         startCmd: project.startCmd || '',
-        env: Object.assign(projectEnv.forProcess(project, {
-            target: 'production', sha: project.lastSha, branch: project.branch
-        }), extras.env),
+        // A preview runs on its parent's variables, as `deployNow` starts it.
+        env: Object.assign(projectEnv.forProcess(
+            project.parentId
+                ? (projectStore.getProject(tenantPaths, project.parentId) || project)
+                : project,
+            { target: project.parentId ? 'preview' : 'production', sha: project.lastSha, branch: project.branch }
+        ), extras.env),
         prepare: extras.prepare
     });
 }
 
-/**
- * Starts the process for every project that is served by one.
- *
- * Called at boot, next to `startAllSites`. A backend restart otherwise leaves
- * every node project answering 503 from its own port until somebody clicked
- * Deploy on each one.
- *
- * Sequential and awaited nowhere: each application takes seconds to boot and the
- * backend must not wait on them to finish starting. A failure is logged and the
- * project's port answers 503 until the next deployment, which is what it would
- * have done anyway.
- */
-function startAllRuntimes({ pathsFor, tenantsRoot }) {
-    if (!runtime.isEnabled()) return 0;
-
-    let started = 0;
-    for (const { slug, tenantPaths } of projectStore.tenantsWithProjects(tenantsRoot(), pathsFor)) {
-        for (const project of projectStore.listProjects(tenantPaths)) {
-            if (project.runtime !== 'node' || !project.lastSha || !project.port) continue;
-            started += 1;
-            startCurrent({ slug, tenantPaths, project }).then(({ port }) => {
-                console.log(`[Deploy] ${slug}: ${project.id} application answering on 127.0.0.1:${port}`);
-            }).catch((e) => {
-                console.error(`[Deploy] ${slug}: ${project.id} did not start (${e.code || 'error'}): ${e.message}`);
-            });
-        }
-    }
-    return started;
-}
-
 module.exports = {
-    deployNow, promoteNow, releasesFor, isDeploying, reasonFor, startAllRuntimes,
+    deployNow, promoteNow, releasesFor, isDeploying, reasonFor,
     useWritableDb, usePostgres, exclusive, runtimeExtras, startCurrent,
     // Test seam. Reaching this through deployNow would mean a real clone, a
     // real build and a real runtime for a decision made before any of them.

@@ -37,6 +37,9 @@
             deploy_access_title: 'Access by resource',
             deploy_access_meta: '{n} declared in aegis.access.json',
             deploy_access_lead: 'Each resource opens one part of the site. It stays closed until somebody is named under it. The site administrators hold every resource without being named.',
+            deploy_state_restarting: 'Restarting',
+            deploy_state_stopped: 'Error',
+            deploy_card_stopped: 'This application does not stay up. Aegis tried $1 times and tries again about every 15 minutes. Its own log says why it stops.',
             deploy_access_matrix: 'Who opens what',
             deploy_access_matrix_note: 'Worked out from the settings below, before you apply them.',
             deploy_access_col_who: 'Person or group',
@@ -177,6 +180,9 @@
             deploy_access_title: 'Accès par ressource',
             deploy_access_meta: '{n} déclarées dans aegis.access.json',
             deploy_access_lead: 'Chaque ressource ouvre une partie du site. Elle reste fermée tant que personne n\'y est nommé. Les administrateurs du site les détiennent toutes, sans y être nommés.',
+            deploy_state_restarting: 'Redémarrage',
+            deploy_state_stopped: 'En erreur',
+            deploy_card_stopped: 'Cette application ne reste pas démarrée. Aegis a essayé $1 fois et réessaie environ toutes les 15 minutes. Le journal de l\'application dit pourquoi elle s\'arrête.',
             deploy_access_matrix: 'Qui ouvre quoi',
             deploy_access_matrix_note: 'Calculé à partir des réglages ci-dessous, avant de les appliquer.',
             deploy_access_col_who: 'Personne ou groupe',
@@ -553,6 +559,7 @@
      */
     var AG_KIND = {
         live: 'live', running: 'running', failed: 'error', down: 'error',
+        restarting: 'running', stopped: 'error',
         idle: 'inactive', published: 'active', cancelled: 'stopped',
         pending: 'queued', done: 'active',
         ok: 'active', todo: 'update', blocked: 'error'
@@ -621,6 +628,10 @@
         // certificate of an HTTPS site could not be read. Saying Live here is
         // what sent an operator to debug a site that was never listening.
         if (p.lastSha && p.serving === false) return 'down';
+        // The port is open and no process is behind it: visitors get a 503.
+        if (p.lastSha && p.runtime === 'node' && p.running === false) {
+            return p.relaunch && p.relaunch.attempts <= 3 ? 'restarting' : 'stopped';
+        }
         if (p.lastSha) return 'live';
         if (p.lastError) return 'failed';
         return 'idle';
@@ -631,6 +642,8 @@
         if (state === 'running') return tr('deploy_state_building', 'Building');
         if (state === 'failed') return tr('deploy_state_failed', 'Failed');
         if (state === 'down') return tr('deploy_state_down', 'Port closed');
+        if (state === 'restarting') return tr('deploy_state_restarting', 'Restarting');
+        if (state === 'stopped') return tr('deploy_state_stopped', 'Error');
         return tr('deploy_state_idle', 'Not published');
     }
 
@@ -2100,6 +2113,11 @@
                 tr('deploy_card_not_listening',
                     'This site published, and its port is not open. Another program may hold port $1, or its certificate could not be read. The backend log names which.')
                     .replace('$1', p.port || '')));
+        }
+        if (state === 'stopped' && p.relaunch) {
+            body.appendChild(el('p', 'dep-card-error',
+                tr('deploy_card_stopped', 'This application does not stay up. Aegis tried $1 times and tries again about every 15 minutes. Its own log says why it stops.')
+                    .replace('$1', p.relaunch.attempts)));
         }
 
         // The last failure stays on the card while it is the newest thing that

@@ -2,6 +2,18 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## 0.2.23
+
+- A site served by a process comes back by itself. When it does not start with
+  Aegis, because its database is not up yet for example, or stops later, Aegis
+  starts it again: after 15 seconds, then less and less often, down to every 15
+  minutes, for as long as it takes. It used to stay down until someone deployed
+  it again.
+- The card says when a site is down. A site whose process had stopped still read
+  "Live". It now reads "Restarting", then "Error" after three failed tries.
+- Deleting a project, or moving its data, while its process is starting stops
+  that process too.
+
 ## 0.2.22
 
 - Restarting Aegis no longer takes a site down. Sites served by a process all
