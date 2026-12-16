@@ -139,9 +139,9 @@ test('the card asks whether to install what the site needs, by name', async () =
             command: n.querySelector('.dep-needs-how code').textContent.trim(),
             buttons: [...n.querySelectorAll('button')].map((b) => b.textContent.trim())
         }));
-        assert.strictEqual(box.question, 'reports-app needs openpyxl to run. Do you want to install it?');
+        assert.strictEqual(box.question, 'reports-app a besoin de openpyxl pour fonctionner. Voulez-vous l\'installer ?');
         assert.strictEqual(box.command, NEEDS.installCmd);
-        assert.deepStrictEqual(box.buttons, ['Yes, install and deploy', 'No']);
+        assert.deepStrictEqual(box.buttons, ['Oui, installer et déployer', 'Non']);
     } finally {
         await close();
     }
@@ -162,7 +162,7 @@ test('Yes saves the install command, then deploys again', async () => {
         await page.waitForSelector('#deploy-project-list .dep-needs');
         await page.evaluate(() => {
             [...document.querySelectorAll('#deploy-project-list .dep-needs button')]
-                .find((b) => b.textContent.trim() === 'Yes, install and deploy').click();
+                .find((b) => b.textContent.trim() === 'Oui, installer et déployer').click();
         });
         await page.waitForFunction(() => location.hash.indexOf('#console/') === 0, { timeout: 5000 });
 
@@ -187,10 +187,10 @@ test('No changes nothing and says what that means', async () => {
         await page.waitForSelector('#deploy-project-list .dep-needs');
         await page.evaluate(() => {
             [...document.querySelectorAll('#deploy-project-list .dep-needs button')]
-                .find((b) => b.textContent.trim() === 'No').click();
+                .find((b) => b.textContent.trim() === 'Non').click();
         });
         const note = await page.$eval('#deploy-project-list .dep-needs .dep-note', (n) => n.textContent.trim());
-        assert.match(note, /^Nothing installed\. .* will not start without openpyxl\./);
+        assert.match(note, /^Rien n'a été installé\. .* ne démarrera pas sans openpyxl\./);
         assert.deepStrictEqual(writes, []);
     } finally {
         await close();
@@ -218,7 +218,7 @@ test('the console asks the same question when the run stops on it', async () => 
     try {
         await page.waitForSelector('#deploy-run-needs .dep-needs-question', { timeout: 5000 });
         const q = await page.$eval('#deploy-run-needs .dep-needs-question', (n) => n.textContent.trim());
-        assert.strictEqual(q, 'reports-app needs openpyxl to run. Do you want to install it?');
+        assert.strictEqual(q, 'reports-app a besoin de openpyxl pour fonctionner. Voulez-vous l\'installer ?');
     } finally {
         await close();
     }

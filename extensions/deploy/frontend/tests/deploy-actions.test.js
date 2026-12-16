@@ -189,44 +189,44 @@ async function waitForNoteChange(page, selector) {
 // --- The refusal text, copied verbatim from DEPLOY_ERRORS in deploy.js -----
 
 const DEPLOY_ERROR_TEXT = {
-    bad_repo_url: 'That is not a GitHub repository URL. Paste something like https://github.com/owner/repo.',
-    repo_not_found: 'GitHub has no such repository, or the App cannot see it.',
-    no_free_port: 'Every site port is taken. Delete a project or widen the range with AEGIS_SITES_PORT_BASE.',
-    github_unreachable: 'Aegis could not reach github.com. Check outbound HTTPS from this server.',
-    needs_build: 'That branch holds source, not a built site. Fill in an install and build command above, or publish the build output to a branch or a subfolder whose root has index.html, then point Aegis at it.',
-    no_index: 'No index.html at the root of that branch, but a subfolder has one. The build log above names it. Put that folder in the subfolder field and deploy again.',
-    not_a_site: 'This branch holds no web page anywhere, so there is nothing to serve as files. If it is an application, give it a start command and Aegis runs it instead. If its pages are built from source, fill in the build command and the output directory.',
-    no_root_dir: 'That subfolder does not exist in this branch.',
-    bad_root_dir: 'That subfolder leaves the repository.',
-    unsafe_symlink: 'The site content contains a symlink or junction, which Aegis refuses to serve. Remove it from the build output.',
-    bad_site_config: 'The vercel.json in that branch could not be read. Aegis refuses the deployment rather than serve a site whose config it ignored.',
-    bad_deploy_manifest: 'The aegis.deploy.json in that branch could not be read. Aegis refuses rather than create a project whose declared settings it ignored.',
-    runtime_disabled: 'Deploy setup is not finished on this server, so it cannot run an application yet. An administrator opens Extensions, clicks "Finish setup on this host" on the Deploy card, then restarts the Aegis service. To serve files only, leave the start command empty.',
-    no_start_cmd: 'Name the command that starts the application.',
-    start_failed: 'The start command stopped before it answered. What it printed is in the console above.',
-    unhealthy: 'The application never answered on its port. The version that was running is still serving.',
-    no_runtime_account: 'Every runtime account on this server is taken: each project that runs an application keeps one. Delete a project that runs a process to free one.',
-    bad_repo: 'Pick a repository from the list.',
-    bad_branch: 'That branch name is not one Aegis will pass to git.',
-    bad_installation: 'Pick an account above first.',
-    github_not_connected: 'No GitHub App is connected on this server.',
-    deploy_failed: 'The clone failed. Check that the branch exists and that this server reaches github.com.',
-    build_failed: 'The build command failed. What it printed is in the console above.',
-    build_account_unconfigured: 'The build accounts are missing on this server. An administrator opens Extensions, clicks "Finish setup on this host" on the Deploy card to create them, then restarts the Aegis service.',
-    sandbox_unavailable: 'The build sandbox on this server could not start a process, so nothing of the project ran. The console above names the build account and the reason. An administrator repairs it on the host, usually by running the Deploy host setup again.',
-    tool_missing: 'This server could not start git or pwsh. Check both are on the PATH of the account Aegis runs as.',
-    runtime_missing: 'Python or Node is not installed for all users on this server. Open the Deploy extension in Extensions and click Install what is missing.',
-    needs_dependencies: 'This site needs packages that nothing installs, so nothing was published and the version that was serving still is. Answer the question on the project to install them.',
-    migration_failed: 'A migration was refused. What SQLite said is in the console above; the version that was serving has been put back.',
-    migrations_unsupported: 'That branch carries migrations and this Aegis is too old to play them. Update Aegis on this server, or take the migrations folder out of the branch.',
-    github_auth_failed: 'GitHub refused the App credentials. Reconnect the App, or check it is still installed on that repository.',
-    busy: 'This project is already deploying. Wait for the deployment in progress to finish.',
-    needs_install: 'Aegis cannot see that repository. If it is private, install the GitHub App on it; if the URL is wrong, check it.',
-    cancelled: 'You stopped this deployment. Nothing changed on the port.',
-    branch_gone: 'That branch or repository is gone from GitHub. Check the App still has access to it.',
-    poll_failed: 'Aegis could not ask GitHub about this branch. Check outbound HTTPS from this server.',
-    unknown_project: 'That site no longer exists. Reload the page.',
-    id_unavailable: 'Ninety-nine projects here already share a name like that. Pick a different name.'
+    bad_repo_url: 'Ceci n\'est pas une URL de dépôt GitHub. Collez par exemple https://github.com/owner/repo.',
+    repo_not_found: 'GitHub ne connaît pas ce dépôt, ou l\'App ne peut pas le voir.',
+    no_free_port: 'Tous les ports de site sont pris. Supprimez un projet ou élargissez la plage avec AEGIS_SITES_PORT_BASE.',
+    github_unreachable: 'Aegis n\'a pas pu joindre github.com. Vérifiez le HTTPS sortant depuis ce serveur.',
+    needs_build: 'Cette branche contient des sources, pas un site construit. Renseignez une commande d\'installation et de build ci-dessus, ou publiez le résultat du build dans une branche ou un sous-dossier dont la racine contient index.html, puis pointez Aegis dessus.',
+    no_index: 'Pas d\'index.html à la racine de cette branche, mais un sous-dossier en contient un. Le journal de build ci-dessus le nomme. Renseignez ce dossier dans le champ sous-dossier et redéployez.',
+    not_a_site: 'Cette branche ne contient aucune page web, il n\'y a donc rien à servir en fichiers. Si c\'est une application, donnez-lui une commande de démarrage et Aegis l\'exécutera. Si ses pages sont construites depuis des sources, renseignez la commande de build et le dossier de sortie.',
+    no_root_dir: 'Ce sous-dossier n\'existe pas dans cette branche.',
+    bad_root_dir: 'Ce sous-dossier sort du dépôt.',
+    unsafe_symlink: 'Le contenu du site contient un lien symbolique ou une jonction, qu\'Aegis refuse de servir. Supprimez-le du résultat du build.',
+    bad_site_config: 'Le vercel.json de cette branche n\'a pas pu être lu. Aegis refuse le déploiement plutôt que de servir un site dont il aurait ignoré la configuration.',
+    bad_deploy_manifest: 'Le aegis.deploy.json de cette branche n\'a pas pu être lu. Aegis refuse plutôt que de créer un projet dont il aurait ignoré les réglages déclarés.',
+    runtime_disabled: 'L\'installation de Deploy n\'est pas terminée sur ce serveur : il ne peut pas encore lancer d\'application. Un administrateur ouvre Extensions, clique sur « Terminer l\'installation sur cet hôte » dans la carte Deploy, puis redémarre le service Aegis. Pour servir des fichiers seulement, laissez la commande de démarrage vide.',
+    no_start_cmd: 'Nommez la commande qui démarre l\'application.',
+    start_failed: 'La commande de démarrage s\'est arrêtée avant de répondre. Ce qu\'elle a affiché est dans la console ci-dessus.',
+    unhealthy: 'L\'application n\'a jamais répondu sur son port. La version qui tournait continue de servir.',
+    no_runtime_account: 'Tous les comptes de runtime de ce serveur sont pris : chaque projet qui fait tourner une application en garde un. Supprimez un projet qui fait tourner un processus pour en libérer un.',
+    bad_repo: 'Choisissez un dépôt dans la liste.',
+    bad_branch: 'Aegis ne passera pas ce nom de branche à git.',
+    bad_installation: 'Choisissez d\'abord un compte ci-dessus.',
+    github_not_connected: 'Aucune App GitHub n\'est connectée sur ce serveur.',
+    deploy_failed: 'Le clonage a échoué. Vérifiez que la branche existe et que ce serveur joint github.com.',
+    build_failed: 'La commande de build a échoué. Ce qu’elle a affiché figure dans la console ci-dessus.',
+    build_account_unconfigured: 'Les comptes de build manquent sur ce serveur. Un administrateur ouvre Extensions, clique sur « Terminer l’installation sur cet hôte » dans la carte Deploy pour les créer, puis redémarre le service Aegis.',
+    sandbox_unavailable: 'Le bac à sable de build de ce serveur n’a pas pu démarrer de processus : rien du projet n’a tourné. La console ci-dessus nomme le compte de build et la raison. Un administrateur le répare sur l’hôte, en général en relançant l’installation Deploy sur cet hôte.',
+    tool_missing: 'Ce serveur n’a pas pu démarrer git ou pwsh. Vérifiez que les deux sont dans le PATH du compte sous lequel tourne Aegis.',
+    runtime_missing: 'Python ou Node n’est pas installé pour tous les utilisateurs sur ce serveur : ouvrez l’extension Deploy dans Extensions et cliquez Installer ce qui manque.',
+    needs_dependencies: 'Ce site a besoin de paquets que rien n\'installe : rien n\'a été publié et la version qui servait sert toujours. Répondez à la question sur le projet pour les installer.',
+    migration_failed: 'Une migration a été refusée. Le message de SQLite est dans la console ci-dessus ; la version qui était en ligne a été remise.',
+    migrations_unsupported: 'Cette branche contient des migrations et cette version d\'Aegis est trop ancienne pour les jouer. Mettez Aegis à jour sur ce serveur, ou retirez le dossier de migrations de la branche.',
+    github_auth_failed: 'GitHub a refusé les identifiants de l’App. Reconnectez l’App, ou vérifiez qu’elle est toujours installée sur ce dépôt.',
+    busy: 'Ce projet est déjà en cours de déploiement. Attendez la fin du déploiement en cours.',
+    needs_install: 'Aegis ne voit pas ce dépôt. S\'il est privé, installez-y l\'App GitHub ; si l\'URL est fausse, corrigez-la.',
+    cancelled: 'Vous avez arrêté ce déploiement. Rien n\'a changé sur le port.',
+    branch_gone: 'Cette branche ou ce dépôt a disparu de GitHub. Vérifiez que l\'App y a toujours accès.',
+    poll_failed: 'Aegis n\'a pas pu interroger GitHub sur cette branche. Vérifiez le HTTPS sortant depuis ce serveur.',
+    unknown_project: 'Ce site n\'existe plus. Rechargez la page.',
+    id_unavailable: 'Quatre-vingt-dix-neuf projets portent déjà un nom de ce genre ici. Choisissez-en un autre.'
 };
 
 test('the pinned error table covers the whole of DEPLOY_ERRORS', () => {
@@ -248,7 +248,7 @@ test('redeploy sends a POST carrying a fresh runId, and the console is already o
             }
         });
 
-        await clickByText(page, '#deploy-project-list button', 'Deploy latest commit');
+        await clickByText(page, '#deploy-project-list button', 'Déployer le dernier commit');
         const hashRightAfterClick = await page.evaluate(() => location.hash);
         await waitForNoteChange(page, '#deploy-run-note');
 
@@ -281,9 +281,9 @@ test('creating a preview sends the branch with a fresh runId, and opens its cons
             }
         });
 
-        await page.waitForSelector('input[aria-label="Branch"]');
-        await page.type('input[aria-label="Branch"]', 'feature-x');
-        await clickByText(page, 'button', 'Deploy this branch');
+        await page.waitForSelector('input[aria-label="Branche"]');
+        await page.type('input[aria-label="Branche"]', 'feature-x');
+        await clickByText(page, 'button', 'Déployer cette branche');
         const hashRightAfterClick = await page.evaluate(() => location.hash);
         await waitForNoteChange(page, '#deploy-run-note');
 
@@ -318,7 +318,7 @@ test('redeploy maps every refusal code to the message it shows today', async () 
         for (const { code, expected } of rows) {
             stubs['projects/proj1/redeploy'] = { success: false, error: code };
             await nextNote(page, '#deploy-run-note');
-            await clickByText(page, '#deploy-project-list button', 'Deploy latest commit');
+            await clickByText(page, '#deploy-project-list button', 'Déployer le dernier commit');
             const text = await waitForNoteChange(page, '#deploy-run-note');
             assert.strictEqual(text, expected, 'code ' + code);
         }
@@ -356,8 +356,8 @@ test('creating a project maps every refusal code to the message it shows today',
         await page.evaluate(() => document.getElementById('deploy-new-btn').click());
         let text = await waitForNoteChange(page, '#deploy-new-note');
         assert.strictEqual(text,
-            'Aegis refused this deployment for a reason this page does not know: ' +
-            'totally_unknown_code. The backend log has the detail.');
+            'Aegis a refusé ce déploiement pour une raison que cette page ne connaît pas : ' +
+            'totally_unknown_code. Le détail est dans le journal du backend.');
 
         // needs_install is special-cased so it can offer a working grant
         // link. It must still show the same wording as the table entry, plus
@@ -373,7 +373,7 @@ test('creating a project maps every refusal code to the message it shows today',
         const link = await page.$eval('#deploy-new a.dep-btn-link', (a) => ({
             text: a.textContent.trim(), href: a.getAttribute('href')
         }));
-        assert.strictEqual(link.text, 'Install the App on GitHub');
+        assert.strictEqual(link.text, 'Installer l\'App sur GitHub');
         assert.strictEqual(link.href, 'https://github.com/apps/aegis-deploy/installations/new');
     } finally {
         await close();
@@ -386,13 +386,13 @@ test('creating a preview maps every refusal code to the message it shows today',
         browser, `${server.url}/pages/deploy.html#project/${PROJECT_ID}/previews`, stubs
     );
     try {
-        await page.waitForSelector('input[aria-label="Branch"]');
-        await page.type('input[aria-label="Branch"]', 'feature-x');
+        await page.waitForSelector('input[aria-label="Branche"]');
+        await page.type('input[aria-label="Branche"]', 'feature-x');
 
         const ownText = {
-            branch_is_production: 'That is the branch this project already serves.',
-            preview_exists: 'That branch is already deployed here.',
-            already_preview: 'A preview cannot have previews of its own.'
+            branch_is_production: 'C\'est la branche que ce projet sert déjà.',
+            preview_exists: 'Cette branche est déjà déployée ici.',
+            already_preview: 'Une prévisualisation ne peut pas avoir ses propres prévisualisations.'
         };
 
         const rows = Object.keys(ownText).map((code) => ({ code, expected: ownText[code] }));
@@ -400,20 +400,20 @@ test('creating a preview maps every refusal code to the message it shows today',
         // something to delete. It used to reuse deploy_new_no_port, the project key, so
         // tr() returned the project wording and the preview sentence never rendered in
         // either language. It has its own key now, which is what this row pins.
-        const PREVIEW_NO_PORT = 'Every site port is taken. Delete a project or a preview, ' +
-            'or widen the range with AEGIS_SITES_PORT_BASE.';
+        const PREVIEW_NO_PORT = 'Tous les ports de site sont pris. Supprimez un projet ou une prévisualisation, ' +
+            'ou élargissez la plage avec AEGIS_SITES_PORT_BASE.';
         for (const code of Object.keys(DEPLOY_ERROR_TEXT)) {
             rows.push({
                 code,
                 expected: code === 'no_free_port' ? PREVIEW_NO_PORT : DEPLOY_ERROR_TEXT[code]
             });
         }
-        rows.push({ code: 'something_new', expected: 'Aegis could not deploy that branch.' });
+        rows.push({ code: 'something_new', expected: 'Aegis n\'a pas pu déployer cette branche.' });
 
         for (const { code, expected } of rows) {
             stubs['projects/proj1/previews'] = { success: false, error: code };
             await nextNote(page, '#deploy-run-note');
-            await clickByText(page, 'button', 'Deploy this branch');
+            await clickByText(page, 'button', 'Déployer cette branche');
             const text = await waitForNoteChange(page, '#deploy-run-note');
             assert.strictEqual(text, expected, 'code ' + code);
         }
@@ -460,7 +460,7 @@ test('deployFrom: a 403 with a code neither table knows names only the admin-onl
         await page.type('#deploy-new-url', 'https://github.com/acme/site');
         await page.evaluate(() => document.getElementById('deploy-new-btn').click());
         const text = await waitForNoteChange(page, '#deploy-new-note');
-        assert.strictEqual(text, 'Only an administrator can connect GitHub.');
+        assert.strictEqual(text, 'Seul un administrateur peut connecter GitHub.');
         assert.deepStrictEqual(pageErrors, []);
     } finally {
         await context.close();
@@ -475,32 +475,32 @@ test('deployFrom: a 403 with a code neither table knows names only the admin-onl
 // "fix" column below is always DEPLOY_ERROR_TEXT[code] and never the "no fix
 // on record" empty case. The order is asserted, not just the set.
 const REFUSAL_REFERENCE = [
-    { code: 'bad_repo_url', name: 'Not a github.com repository URL' },
-    { code: 'needs_install', name: 'Aegis cannot see the repository' },
-    { code: 'repo_not_found', name: 'GitHub has no such repository' },
-    { code: 'bad_branch', name: 'A branch name Aegis will not pass to git' },
-    { code: 'needs_build', name: 'The branch holds source, not a site' },
-    { code: 'no_index', name: 'The site is in a subfolder, not at the root' },
-    { code: 'not_a_site', name: 'The branch holds no site and no source to build' },
-    { code: 'no_root_dir', name: 'That subfolder is not in this branch' },
-    { code: 'bad_root_dir', name: 'The subfolder path leaves the repository' },
-    { code: 'unsafe_symlink', name: 'A symlink or junction in what would be served' },
-    { code: 'bad_site_config', name: 'The vercel.json in that branch will not parse' },
-    { code: 'bad_deploy_manifest', name: 'The aegis.deploy.json in that branch will not parse' },
-    { code: 'no_free_port', name: 'All 100 site ports are taken' },
-    { code: 'deploy_failed', name: 'The clone itself failed' },
-    { code: 'build_failed', name: 'The install or build command exited non-zero' },
-    { code: 'build_account_unconfigured', name: 'The build sandbox accounts are missing on the host' },
-    { code: 'sandbox_unavailable', name: 'The build sandbox could not start on the host' },
-    { code: 'tool_missing', name: 'git or pwsh could not be started' },
-    { code: 'runtime_missing', name: 'A runtime the build needs is not installed for all users' },
-    { code: 'needs_dependencies', name: 'The site needs packages nothing installs' },
-    { code: 'migration_failed', name: 'A migration in that branch was refused' },
-    { code: 'migrations_unsupported', name: 'This Aegis cannot play the migrations in that branch' },
-    { code: 'github_auth_failed', name: 'GitHub refused the App credentials' },
-    { code: 'github_unreachable', name: 'Aegis could not reach github.com' },
-    { code: 'busy', name: 'A deployment of this project is already running' },
-    { code: 'branch_gone', name: 'The branch or repository disappeared' }
+    { code: 'bad_repo_url', name: 'Pas une URL de dépôt github.com' },
+    { code: 'needs_install', name: 'Aegis ne voit pas le dépôt' },
+    { code: 'repo_not_found', name: 'GitHub n\'a pas ce dépôt' },
+    { code: 'bad_branch', name: 'Un nom de branche qu\'Aegis ne passera pas à git' },
+    { code: 'needs_build', name: 'La branche contient du code source, pas un site' },
+    { code: 'no_index', name: 'Le site est dans un sous-dossier, pas à la racine' },
+    { code: 'not_a_site', name: 'La branche ne contient ni site ni sources à construire' },
+    { code: 'no_root_dir', name: 'Ce sous-dossier n\'existe pas dans cette branche' },
+    { code: 'bad_root_dir', name: 'Le chemin du sous-dossier sort du dépôt' },
+    { code: 'unsafe_symlink', name: 'Un lien symbolique ou une jonction dans ce qui serait servi' },
+    { code: 'bad_site_config', name: 'Le vercel.json de cette branche ne se lit pas' },
+    { code: 'bad_deploy_manifest', name: 'Le aegis.deploy.json de cette branche ne se lit pas' },
+    { code: 'no_free_port', name: 'Les 100 ports de site sont pris' },
+    { code: 'deploy_failed', name: 'Le clonage lui-même a échoué' },
+    { code: 'build_failed', name: 'La commande d’installation ou de build a renvoyé un code non nul' },
+    { code: 'build_account_unconfigured', name: 'Les comptes du bac à sable de build manquent sur l’hôte' },
+    { code: 'sandbox_unavailable', name: 'Le bac à sable de build n’a pas pu démarrer sur l’hôte' },
+    { code: 'tool_missing', name: 'git ou pwsh n’a pas pu être démarré' },
+    { code: 'runtime_missing', name: 'Un outil dont le build a besoin n’est pas installé pour tous les utilisateurs' },
+    { code: 'needs_dependencies', name: 'Le site a besoin de paquets que rien n’installe' },
+    { code: 'migration_failed', name: 'Une migration de cette branche a été refusée' },
+    { code: 'migrations_unsupported', name: 'Cette version d\'Aegis ne peut pas jouer les migrations de cette branche' },
+    { code: 'github_auth_failed', name: 'GitHub a refusé les identifiants de l’App' },
+    { code: 'github_unreachable', name: 'Aegis n\'a pas pu joindre github.com' },
+    { code: 'busy', name: 'Un déploiement de ce projet est déjà en cours' },
+    { code: 'branch_gone', name: 'La branche ou le dépôt a disparu' }
 ];
 
 test('the refusals reference pane renders the pinned table of codes and meanings', async () => {
