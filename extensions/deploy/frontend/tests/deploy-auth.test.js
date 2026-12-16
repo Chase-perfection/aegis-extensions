@@ -398,7 +398,7 @@ test('the fill button writes the empty fields and leaves a typed one alone', asy
         assert.strictEqual(form.groupAttribute, 'memberOf');
         // The source and the domain are what this test pins; the rest of the
         // sentence is the translation table's.
-        assert.match(form.note, /^4 champ\(s\) vide\(s\) rempli\(s\) à partir d.+dernier audit, qui nomme corp\.local\./);
+        assert.match(form.note, /^4 champ\(s\) vide\(s\) rempli\(s\) .+dernier audit, qui nomme corp\.local\./);
     } finally {
         await close();
     }
@@ -412,7 +412,7 @@ test('an unconfigured pane opens on a proposal rather than on a blank form', asy
         const form = await readForm(page);
         assert.strictEqual(form.url, 'ldaps://corp.local:636');
         assert.strictEqual(form.baseDn, 'DC=corp,DC=local');
-        assert.match(form.note, /^5 champ\(s\) vide\(s\) rempli\(s\) à partir d.+dernier audit/);
+        assert.match(form.note, /^5 champ\(s\) vide\(s\) rempli\(s\) .+dernier audit/);
     } finally {
         await close();
     }
