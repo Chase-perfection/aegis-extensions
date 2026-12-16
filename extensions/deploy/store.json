@@ -30,10 +30,10 @@
   "channel": "stable",
   "minAppVersion": "1.0.5",
   "latest": {
-    "version": "0.2.22",
-    "publishedAt": "2026-12-16T13:05:20Z",
-    "size": 570659,
-    "sha256": "b67862155a3458ed28d962e991736ce81c47194dbe6cdd5207a1ab71adde32af"
+    "version": "0.2.23",
+    "publishedAt": "2026-12-16T13:44:49Z",
+    "size": 573378,
+    "sha256": "014ac5fad68c88590549ee6352b7bdeed95705d94c3f75ac618895b66a486d07"
   },
   "releases": [
     "0.0.0",
@@ -64,6 +64,7 @@
     "0.2.19",
     "0.2.20",
     "0.2.21",
-    "0.2.22"
+    "0.2.22",
+    "0.2.23"
   ]
 }
