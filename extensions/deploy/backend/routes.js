@@ -40,7 +40,8 @@ const projectSettings = require('./projectSettings');
 const projectEnv = require('./projectEnv');
 const migrations = require('./migrations');
 const cloner = require('./cloner');
-const { deployNow, promoteNow, releasesFor, isDeploying, startAllRuntimes, useWritableDb, usePostgres } = require('./deployService');
+const { deployNow, promoteNow, releasesFor, isDeploying, useWritableDb, usePostgres } = require('./deployService');
+const { keepRunning, statusOf: relaunchStatusOf } = require('./keepRunning');
 const projectStorage = require('./projectStorage');
 const storageRoutes = require('./storageRoutes');
 const egressRoutes = require('./egressRoutes');
@@ -716,8 +717,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         startAllSites({ pathsFor, tenantsRoot });
         // The listeners are back, and a project served by a process needs the
-        // process back too or its port answers 503 until somebody redeploys it.
-        startAllRuntimes({ pathsFor, tenantsRoot });
+        // process back too, now and each time it stops.
+        keepRunning({ pathsFor, tenantsRoot });
         // Off unless AEGIS_SITES_ROUTER_PORT names a port. A listener nobody
         // asked for is a listener on an audit server.
         startRouter({ pathsFor, tenantsRoot });
@@ -1211,6 +1212,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         // A process that is not running leaves the port answering 503, which is
         // a different state from a site that never deployed.
         running: p.runtime === 'node' ? runtime.isRunning(req.tenant.slug, p.id) : null,
+        // How many times Aegis tried to put a missing process back, and when
+        // it tries next.
+        relaunch: p.runtime === 'node' && !runtime.isRunning(req.tenant.slug, p.id)
+            ? relaunchStatusOf(req.tenant.slug, p.id) : null,
         // The version still serving the visitors who were on it when the last
         // one was deployed, or null. While it is here a new commit waits as
         // `pendingSha`, and the card says so.

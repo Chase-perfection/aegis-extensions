@@ -217,7 +217,10 @@ upgrades. Anything that needs a live socket needs something else in front.
 
 One process per project, and no autoscaling. The count of runtime accounts is
 the count of projects that can run a process at all. Restarting the backend
-restarts every one of them. A request arriving while no process is running gets
+restarts every one of them, and a process that does not start or stops by
+itself is started again: after 15 seconds, then less and less often, down to
+every 15 minutes. A process that stays up for 10 minutes starts that count
+again. A request arriving while no process is running gets
 a 503 and never falls through to the files, because `current/` for a
 server-rendered application is its source and publishing that is worse than
 being down.

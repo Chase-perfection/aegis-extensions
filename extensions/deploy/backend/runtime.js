@@ -122,7 +122,7 @@ function portFor(sitePort, slot, sitesBase, range) {
 const running = new Map();
 
 /**
- * Accounts taken by a start that has not answered yet, by project key.
+ * The start in progress of each project: `{ account, child, cancelled }`.
  *
  * `running` learns about a process once it answers, seconds later. At boot every
  * project starts at once, so without this two of them took the same account, and
@@ -130,6 +130,9 @@ const running = new Map();
  * longer reach its database and stopped.
  */
 const starting = new Map();
+
+/** `<slug>/<projectId>` -> settles when the last `restart` asked for is over. */
+const queue = new Map();
 
 /** `<slug>/<projectId>` -> the outgoing version, plus `since` and `lastSeen`. */
 const draining = new Map();
@@ -180,6 +183,12 @@ function versions(slug, projectId) {
 
 function isRunning(slug, projectId) {
     return running.has(key(slug, projectId));
+}
+
+/** When the process now serving started, or null when there is none. */
+function startedAt(slug, projectId) {
+    const held = running.get(key(slug, projectId));
+    return held ? held.startedAt : null;
 }
 
 function isDraining(slug, projectId) {
@@ -238,10 +247,10 @@ function accountFor(slug, projectId) {
     const k = key(slug, projectId);
     const held = running.get(k);
     if (held) return held.account;
-    if (starting.has(k)) return starting.get(k);
+    if (starting.has(k)) return starting.get(k).account;
 
     const names = accounts();
-    const taken = new Set([...Array.from(running.values()).map((r) => r.account), ...starting.values()]);
+    const taken = new Set([...Array.from(running.values()).map((r) => r.account), ...Array.from(starting.values()).map((s) => s.account)]);
     const free = names.find((name) => !taken.has(name));
     if (!free) {
         throw Object.assign(
@@ -296,7 +305,7 @@ async function startProcess({ dir, account, startCmd, port, env, spawn, report, 
     if (child.stderr) child.stderr.on('data', (b) => say.log(String(b)));
 
     const healthy = await waitHealthy(port, { alive: () => !exited });
-    if (!healthy) {
+    if (!healthy || exited) {
         try { child.kill(); } catch (_) { /* already gone */ }
         throw Object.assign(
             new Error(exited
@@ -314,8 +323,22 @@ async function startProcess({ dir, account, startCmd, port, env, spawn, report, 
  * free slot, wait for it to answer, move the proxy, then drain and kill the old
  * one. A new process that never answers leaves the old one exactly where it was
  * and throws, so the deployment fails with the site still up.
+ *
+ * One at a time per project: two at once would both pick the free slot, and a
+ * deployment can arrive while `keepRunning` is putting the process back.
  */
-async function restart({ slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, force }) {
+function restart(args) {
+    const k = key(args.slug, args.project.id);
+    const before = queue.get(k);
+    const run = before ? before.then(() => restartNow(args)) : restartNow(args);
+    const over = run.then(() => {}, () => {}).then(() => {
+        if (queue.get(k) === over) queue.delete(k);
+    });
+    queue.set(k, over);
+    return run;
+}
+
+async function restartNow({ slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, force }) {
     if (!isEnabled()) {
         throw Object.assign(new Error('the node runtime is not enabled on this host'),
             { code: 'runtime_disabled' });
@@ -337,16 +360,17 @@ async function restart({ slug, project, dir, startCmd, env, spawn, report, drain
     const slot = previous && previous.slot === 0 ? 1 : 0;
     const port = portFor(project.port, slot);
     const account = accountFor(slug, project.id);
-    starting.set(k, account);
+    const start = { account, child: null, cancelled: false };
+    starting.set(k, start);
     try {
-        return await startOn({ k, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account });
+        return await startOn({ k, start, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account });
     } finally {
         starting.delete(k);
     }
 }
 
 /** The rest of `restart`, once its account is reserved. */
-async function startOn({ k, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account }) {
+async function startOn({ k, start, slug, project, dir, startCmd, env, spawn, report, drainMs, dataDir, prepare, sha, keep, previous, slot, port, account }) {
     const proxyKey = crypto.randomBytes(32).toString('base64url');
 
     // What the host has to hold for this account before the process exists,
@@ -365,10 +389,30 @@ async function startOn({ k, slug, project, dir, startCmd, env, spawn, report, dr
     }
 
     const child = await startProcess({
-        dir, account, startCmd, port, env, spawn, report, dataDir, proxyKey
+        dir, account, startCmd, port, env, report, dataDir, proxyKey,
+        // Held from its first instant, so `stop` reaches a process that has
+        // not answered yet.
+        spawn: async (opts) => {
+            start.child = await (spawn || spawnSandboxed)(opts);
+            if (start.cancelled) start.child.kill();
+            return start.child;
+        }
     });
+    if (start.cancelled) {
+        try { child.kill(); } catch (_) { /* already gone */ }
+        throw Object.assign(new Error('stopped while it was starting'), { code: 'start_cancelled' });
+    }
 
     running.set(k, { slot, port, child, account, startedAt: Date.now(), proxyKey, sha: sha || null });
+    // A process that stops by itself is no longer the one to send requests to.
+    // `stop` and a newer version take the entry away first, so this says
+    // nothing about those. `keepRunning` starts it again.
+    child.once('exit', (code, signal) => {
+        const held = running.get(k);
+        if (!held || held.child !== child) return;
+        running.delete(k);
+        console.error(`[Deploy] ${k}: the application stopped (exit ${code === null ? signal : code})`);
+    });
 
     if (previous && keep) {
         const now = Date.now();
@@ -398,6 +442,12 @@ function stop(slug, projectId) {
     if (hadOld) {
         try { draining.get(k).child.kill(); } catch (_) { /* already gone */ }
         draining.delete(k);
+    }
+    // One that has not answered yet would otherwise come up after this.
+    const start = starting.get(k);
+    if (start) {
+        start.cancelled = true;
+        try { if (start.child) start.child.kill(); } catch (_) { /* already gone */ }
     }
     const held = running.get(k);
     if (!held) return hadOld;
@@ -552,7 +602,7 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
 }
 
 module.exports = {
-    isEnabled, accounts, portFor, targetFor, targetForRequest, isRunning, restart, stop, health, waitHealthy,
+    isEnabled, accounts, portFor, targetFor, targetForRequest, isRunning, startedAt, restart, stop, health, waitHealthy,
     versions, isDraining, onSlotFree, reap, DRAIN_IDLE_MS, DRAIN_MAX_MS,
     accountFor, startProcess, spawnSandboxed, grantAccess, grantData, homeDirFor,
     HEALTH_TIMEOUT_MS, DRAIN_MS, DEFAULT_RUNTIME_BASE, runtimeBase,
