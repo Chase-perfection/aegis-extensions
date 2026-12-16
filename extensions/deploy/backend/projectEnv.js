@@ -5,7 +5,7 @@
  * 0001 draws a `project_env` table and it does not earn itself yet: a handful
  * of rows per project, read once per deployment, written by hand. What the
  * record cannot do is hold them in clear, because `projects.json` lives in a
- * tenant folder inside a tree OneDrive synchronises, so every value goes
+ * tenant folder that may be synchronised or backed up, so every value goes
  * through `machineStore.encrypt` under the same key the GitHub App private key
  * uses.
  *

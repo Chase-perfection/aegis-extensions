@@ -211,7 +211,7 @@ Calculé sur les fichiers jour, jamais stocké:
 ```
 ┌──────────────────────────────────────────────┐
 │ [aperçu]                          ● Répond   │
-│ api-soap                         Protected   │
+│ intranet                         Protected   │
 │ https://srv.corp.local:3083/                  │
 │ Chase-perfection/API_SOAP · main · 9d2e9398  │
 │ Published 2 h ago                    Actif   │

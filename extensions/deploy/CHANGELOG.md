@@ -985,7 +985,7 @@ open site, `listed` with both lists empty, which is now closed.
 two things and stops there:
 
     GET /__aegis/whoami
-    { "authenticated": true, "login": "PV", "name": "Paul Vue",
+    { "authenticated": true, "login": "jdoe", "name": "Jane Doe",
       "sid": "S-1-5-21-...-1103", "admin": true }
 
 The administrator is designated in Aegis, once, when the project is set up. What

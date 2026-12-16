@@ -32,7 +32,7 @@ et aucun ne vérifie une règle de mise en page.
 ## Non-objectifs
 
 - Fusionner `feat/deploy-side-by-side` (0.3.0) ou `feature/deploy-audience`:
-  fonctionnalités, décision de Paul. Elles vont dans la liste d'exceptions avec
+  fonctionnalités, décision produit. Elles vont dans la liste d'exceptions avec
   leur raison.
 - Comparaison de captures d'écran à une référence (instable, écartée).
 - La pop-up "ancienne version" : rien n'en dit encore ce qui est cassé, une

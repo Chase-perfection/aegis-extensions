@@ -25,7 +25,7 @@
 ### Task 1: adresse partageable du site
 **Files:** Create `extensions/deploy/backend/siteAddress.js`; Modify `backend/routes.js:515-519`; Test `backend/tests/deploySiteAddress.test.js`
 **Produces:** `shareableHost(hostname: string, interfaces?: object) -> string`, `isLoopback(hostname) -> boolean`.
-- [ ] Test : `shareableHost('127.0.0.1', nics)` → `192.168.1.103` (nics : loopback + `192.168.1.103` + `169.254.x`); `localhost`, `[::1]`, `::1` idem; `shareableHost('10.0.0.5', nics)` → `10.0.0.5`; sans IPv4 externe → hôte reçu; privée préférée à publique.
+- [ ] Test : `shareableHost('127.0.0.1', nics)` → `192.168.1.20` (nics : loopback + `192.168.1.20` + `169.254.x`); `localhost`, `[::1]`, `::1` idem; `shareableHost('10.0.0.5', nics)` → `10.0.0.5`; sans IPv4 externe → hôte reçu; privée préférée à publique.
 - [ ] Rouge, puis implémenter (ordre : RFC1918 non interne, sinon première IPv4 non interne hors 169.254, sinon l'hôte reçu). `siteUrl` utilise `shareableHost(req.hostname)`.
 - [ ] Vert. Commit `fix(deploy): a site link opened on the server itself names its network address`.
 

@@ -189,7 +189,7 @@ test('protected site: the three identity headers arrive', async (t) => {
     const tenantPaths = seed(slug, 'named',
         { name: 'Named', auth: { enabled: true, allowedGroups: [] } }, GOOD_CONFIG);
     const token = await loginToken(slug, tenantPaths, 'named',
-        { ok: true, login: 'PVue', displayName: 'Alice Martin', groups: ['CN=Viewers,DC=corp,DC=local'] });
+        { ok: true, login: 'JDoe', displayName: 'Alice Martin', groups: ['CN=Viewers,DC=corp,DC=local'] });
     const app = await upstream();
     t.after(async () => { await app.close(); siteAuth.dropSessions(slug, 'named'); });
 
@@ -197,7 +197,7 @@ test('protected site: the three identity headers arrive', async (t) => {
         app.port, ctxFor(slug, tenantPaths, 'named'));
 
     const seen = app.seen();
-    assert.strictEqual(seen['x-aegis-user'], 'PVue', 'the proxy receives the directory spelling stored in the session');
+    assert.strictEqual(seen['x-aegis-user'], 'JDoe', 'the proxy receives the directory spelling stored in the session');
     assert.strictEqual(decodeURIComponent(seen['x-aegis-name']), 'Alice Martin');
     assert.strictEqual(seen['x-aegis-groups'], encodeURIComponent('CN=Viewers,DC=corp,DC=local'));
 });
@@ -382,14 +382,14 @@ test('an accented display name is carried, and does not fail the request', async
     // Latin-1 would carry the first of these and throw on the second. This is
     // the case that would otherwise 502 one person on every page they open.
     const token = await loginToken(slug, tenantPaths, 'accent',
-        { ok: true, displayName: 'Paul Vué Даниил', groups: [] });
+        { ok: true, displayName: 'Zoé Ünal Даниил', groups: [] });
     const app = await upstream();
     t.after(async () => { await app.close(); siteAuth.dropSessions(slug, 'accent'); });
 
     await proxied(fakeReq('GET', '/', { headers: { cookie: `${siteAuth.cookieNames(slug, 'accent').session}=${token}` } }),
         app.port, ctxFor(slug, tenantPaths, 'accent'));
 
-    assert.strictEqual(decodeURIComponent(app.seen()['x-aegis-name']), 'Paul Vué Даниил');
+    assert.strictEqual(decodeURIComponent(app.seen()['x-aegis-name']), 'Zoé Ünal Даниил');
 });
 
 test('a newline in a directory value cannot inject a header', async (t) => {

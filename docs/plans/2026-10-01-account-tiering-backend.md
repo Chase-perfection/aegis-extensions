@@ -425,8 +425,8 @@ test('ouMatches only on an RDN boundary, case-insensitive', () => {
 });
 
 test('a name glob treats * and ? as wildcards and every other character literally', () => {
-    const yes = [['paul-adm', '*-adm'], ['PAUL-ADM', '*-adm'], ['t0-a', 't0-?'], ['a.b', 'a.b'], ['svc(x)', 'svc(x)']];
-    const no = [['paul-adm2', '*-adm'], ['paul.adm', '*-adm'], ['t0-ab', 't0-?'], ['axb', 'a.b'], ['xpaul-adm', 'paul-adm']];
+    const yes = [['jdoe-adm', '*-adm'], ['JDOE-ADM', '*-adm'], ['t0-a', 't0-?'], ['a.b', 'a.b'], ['svc(x)', 'svc(x)']];
+    const no = [['jdoe-adm2', '*-adm'], ['jdoe.adm', '*-adm'], ['t0-ab', 't0-?'], ['axb', 'a.b'], ['xjdoe-adm', 'jdoe-adm']];
     for (const [sam, glob] of yes) assert.ok(globToRegExp(glob).test(sam), `${glob} should match ${sam}`);
     for (const [sam, glob] of no) assert.ok(!globToRegExp(glob).test(sam), `${glob} should not match ${sam}`);
 });
@@ -1173,7 +1173,7 @@ test('csvCell neutralises formulas, quotes separators, and leaves plain values a
     const cases = [
         ['=cmd|calc', "'=cmd|calc"], ['+1', "'+1"], ['-1', "'-1"], ['@x', "'@x"],
         ['a,b', '"a,b"'], ['a;b', '"a;b"'], ['a"b', '"a""b"'], ['CN=x,OU=y', '"CN=x,OU=y"'],
-        ['paul', 'paul'], [0, '0'], [null, ''], ['S-1-5-21-1-2-3-4', 'S-1-5-21-1-2-3-4'], ['été', 'été']
+        ['jdoe', 'jdoe'], [0, '0'], [null, ''], ['S-1-5-21-1-2-3-4', 'S-1-5-21-1-2-3-4'], ['été', 'été']
     ];
     for (const [input, expected] of cases) assert.strictEqual(csvCell(input), expected, String(input));
 });
@@ -2430,7 +2430,7 @@ par les routes.
 New-Item -ItemType Junction -Path 'C:\ProgramData\Aegis\extensions\account-tiering' -Target '<repo>\extensions\account-tiering'
 ```
 
-- [ ] **Step 2: Ask Paul to restart the backend**
+- [ ] **Step 2: Ask an administrator to restart the backend**
 
 Le tableau de bord tourne en administrateur et le shell de Claude non : Claude
 ne peut pas le relancer. Le chargeur lit les extensions au démarrage.
@@ -2466,9 +2466,9 @@ fix before livraison 2.
 
 | Point | Pour quand | Qui |
 |---|---|---|
-| Maquette de la page : retrouvée le 2026-10-01, le plan 1b s'appuie dessus | fait | Paul |
-| Catégorie et version : tranché le 2026-10-01, on suit PUBLISHING.md (`Compliance`, liste fermée ; première sortie `0.0.0`, la conception est à corriger) | fait | Paul |
-| Icône `users` : présente dans `navbar.js` du cœur (ligne 21), rendu à regarder | livraison 3 | Paul |
+| Maquette de la page : retrouvée le 2026-10-01, le plan 1b s'appuie dessus | fait | produit |
+| Catégorie et version : tranché le 2026-10-01, on suit PUBLISHING.md (`Compliance`, liste fermée ; première sortie `0.0.0`, la conception est à corriger) | fait | produit |
+| Icône `users` : présente dans `navbar.js` du cœur (ligne 21), rendu à regarder | livraison 3 | produit |
 | `minAppVersion` : première version publiée d'Aegis qui passe `extensionDb` | livraison 3 | vérification |
 | `dsacls /R` accepte-t-il `compte@domaine` quand le NetBIOS manque | livraison 2, en VM | test |
 | Code de sortie propre à AMSI, en plus du texte `ScriptContainedMaliciousContent` | livraison 2, en VM | test |

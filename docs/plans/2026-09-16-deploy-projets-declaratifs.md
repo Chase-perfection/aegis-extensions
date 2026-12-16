@@ -855,7 +855,7 @@ In **Every refusal, and its fix**, add `preview_settings_fixed`.
 
 - [ ] **Step 2: ADDING-A-SITE**
 
-The KPI section already says the branch answers the form. Add that correcting a project is the Settings tab and no longer a delete.
+The worked example already says the branch answers the form. Add that correcting a project is the Settings tab and no longer a delete.
 
 - [ ] **Step 3: The changelog and the version**
 

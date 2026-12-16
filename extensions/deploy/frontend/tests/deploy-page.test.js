@@ -71,7 +71,7 @@ const PROJECT = {
   lastError: null,
   failureCount: 0,
   history: [
-    { sha: 'abcdef1234567890', trigger: 'push', actor: 'paul', error: null, at: Date.now() - 60000, status: 'ready' }
+    { sha: 'abcdef1234567890', trigger: 'push', actor: 'jdoe', error: null, at: Date.now() - 60000, status: 'ready' }
   ],
   port: 4001,
   url: 'http://127.0.0.1:4001/',
