@@ -1813,13 +1813,17 @@ that is not a preview, what tells a used site from dead weight. It measures it
 where every request already passes, in the site listener, so a site changes
 nothing and no script is added to its pages.
 
-**What is counted.** A page view is a `GET` answered `200` with HTML. A
-visit is a run of page views from one visitor with no gap of
+**What is counted.** A page view is a `GET` the browser sends for a page
+(`Sec-Fetch-Dest: document`, or an `Accept` naming HTML) answered `200` with
+HTML: a single-page fallback that answers `/favicon.ico` with `index.html` is
+not one. A visit is a run of page views from one visitor with no gap of
 30 minutes or more. A bounce is a visit of one page view. A visitor is a salted
 hash of the address and the user agent: the salt is random, kept in
 `<deploy>/stats-salt.json`, changes every 35 days and the previous one is kept 28
 days, so a returning visitor is recognised across the change and nobody can be
-followed beyond it. The address and the user agent are never written. A user
+followed beyond it. The address and the user agent are never written. Past 50,000 distinct
+visitors in a day on one site, page views still count but new visitors are no
+longer told apart, so a flood of invented user agents cannot fill memory. A user
 agent that names a robot (`bot`, `crawl`, `spider`, `curl`, `wget`,
 `headless`, ...) or is empty is not counted.
 
@@ -1832,7 +1836,8 @@ finished journey. With no step declared, the figure is not shown.
 **Is it up.** Every minute Deploy asks the site for `/` itself, on its own port,
 and records whether it answered under 500 and how fast. That probe carries a
 header with a secret drawn at each boot, so it is never counted as a visit and
-never keeps a sleeping site awake. A protected site answers the probe with its
+never keeps a sleeping site awake. The header is removed before a request reaches
+a process site, so no application ever sees the secret. A protected site answers the probe with its
 sign-in page and counts as up. During a deployment or a drain the probe is
 skipped.
 
