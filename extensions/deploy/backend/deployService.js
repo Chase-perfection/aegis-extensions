@@ -282,9 +282,36 @@ async function tokenForProject(app, tenantPaths, project, say) {
     return github.installationToken(app, found);
 }
 
+/**
+ * Fields an operator edits on their own routes while a deployment runs.
+ *
+ * A deployment holds the record it started from and writes it back when it
+ * ends, which put back the variables and the network access of minutes ago: a
+ * variable saved during a build was gone once the build finished. These are
+ * read from disk at that moment instead.
+ */
+const OPERATOR_KEYS = ['env', 'egress'];
+
+/** Takes the operator's fields from disk into `project`, in place, and returns it. */
+function withOperatorEdits(tenantPaths, project) {
+    const onDisk = projectStore.getProject(tenantPaths, project.id);
+    if (!onDisk) return project;
+    for (const k of OPERATOR_KEYS) {
+        if (onDisk[k] === undefined) delete project[k];
+        else project[k] = onDisk[k];
+    }
+    return project;
+}
+
 async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run, headSha, force }) {
     const k = key(slug, project.id);
-    if (inFlight.has(k)) return { deployed: false, reason: 'busy' };
+    // A run refused before it started still gets a line in its console: the
+    // operator who opened it read "Waiting for output." over a deployment that
+    // had already ended, with nothing saying why.
+    if (inFlight.has(k)) {
+        if (run) runs.log(run, 'Not started: a deployment of this project is already running. It continues; follow it in its own console.\n');
+        return { deployed: false, reason: 'busy' };
+    }
 
     // Two versions at most (runtime.js). While the previous one still serves
     // the visitors who were on it, a new commit waits: it is recorded as
@@ -298,6 +325,10 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             projectStore.saveProject(tenantPaths, Object.assign({}, project, {
                 pendingSha: pending, pendingAt: Date.now()
             }));
+        }
+        if (run) {
+            runs.log(run, 'Not started: the previous version is still serving the visitors who were on it. '
+                + 'This commit deploys by itself once that version stops, or use Deploy now to stop it and deploy at once.\n');
         }
         return { deployed: false, reason: 'queued' };
     }
@@ -363,6 +394,9 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             previousSha: project.previousSha || null,
             runtime: project.runtime === 'node' ? 'node' : 'static',
             startCmd: project.startCmd || '',
+            // Only compared with the branch's manifest, never applied there.
+            dbFile: project.dbFile || '',
+            migrationsDir: project.migrationsDir || '',
             report,
             signal: run ? run.controller.signal : undefined
         });
@@ -535,6 +569,9 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
         if (byProcess) {
             if (report) report.stage('publish', 'running', project.startCmd || '');
             try {
+                // The variables and the network access as they are now, not as
+                // they were when the build started minutes ago.
+                withOperatorEdits(tenantPaths, project);
                 const extras = runtimeExtras(project);
                 const started = await runtime.restart({
                     slug,
@@ -577,7 +614,7 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             runtime.stop(slug, project.id);
         }
 
-        projectStore.saveProject(tenantPaths, Object.assign({}, project, {
+        projectStore.saveProject(tenantPaths, Object.assign({}, withOperatorEdits(tenantPaths, project), {
             lastSha: sha,
             // Where the branch was when this deployment ran, which is a
             // different question from what is on the port. The poller compares
@@ -636,7 +673,7 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
             : null;
         if (run && needs) run.needs = needs;
 
-        projectStore.saveProject(tenantPaths, Object.assign({}, project, {
+        projectStore.saveProject(tenantPaths, Object.assign({}, withOperatorEdits(tenantPaths, project), {
             failureCount: (project.failureCount || 0) + 1,
             lastError: reason,
             needs,

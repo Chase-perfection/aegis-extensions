@@ -152,7 +152,7 @@ function readDetail(page) {
   });
 }
 
-const GONE = 'That project is not in the list. Reload the page.';
+const GONE = 'Ce projet n\'est pas dans la liste. Rechargez la page.';
 
 test('a preview id in the hash opens the preview, not the missing-project state', async () => {
   const { page, close } = await openPage(browser, pageUrl('project/site-a-feat-x/overview'), stubs());
@@ -162,7 +162,7 @@ test('a preview id in the hash opens the preview, not the missing-project state'
     assert.strictEqual(detail.empty, null,
       'the preview is nested under its parent, and the page could not find it: ' + detail.empty);
     assert.strictEqual(detail.name, PREVIEW.name);
-    assert.strictEqual(detail.heading, 'Preview deployment');
+    assert.strictEqual(detail.heading, 'Déploiement de prévisualisation');
     // Data is there on a preview too: it writes its own folder, under its own
     // id, and reading what a branch wrote is most of why anyone deploys one.
     // Authentication likewise: a preview is a deployed site on its own port,
@@ -170,7 +170,7 @@ test('a preview id in the hash opens the preview, not the missing-project state'
     // branch preview of an internal application is not left open to the
     // network because it is temporary.
     assert.deepStrictEqual(detail.tabs,
-      ['Overview', 'Deployments', 'Variables', 'Data', 'Authentication', 'Settings']);
+      ['Vue d\'ensemble', 'Déploiements', 'Variables', 'Données', 'Authentification', 'Réglages']);
   } finally {
     await close();
   }
@@ -187,7 +187,7 @@ test('the Open link on an Active branches row lands on the preview it names', as
     const href = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('#deploy-detail-body .dep-listrow')];
       const open = rows.map((r) => [...r.querySelectorAll('a')]
-        .find((a) => a.textContent.trim() === 'Open')).find(Boolean);
+        .find((a) => a.textContent.trim() === 'Ouvrir')).find(Boolean);
       if (!open) throw new Error('no Open link in the Active branches list');
       const at = open.getAttribute('href');
       open.click();
@@ -242,10 +242,10 @@ test('the domains pane reaches a preview through the same link', async () => {
 // until the lookup found one, none of them had ever been reached with the
 // response shape the backend really sends.
 const PREVIEW_PANELS = {
-  overview: 'Preview deployment',
-  deployments: 'Deployments',
-  env: 'Environment variables',
-  settings: 'Unknown paths'
+  overview: 'Déploiement de prévisualisation',
+  deployments: 'Déploiements',
+  env: 'Variables d\'environnement',
+  settings: 'Chemins inconnus'
 };
 
 test("every tab a preview offers renders its own panel, with nothing on the console", async () => {

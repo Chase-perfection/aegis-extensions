@@ -258,7 +258,7 @@ function protectStoreDir() {
         // from the link check gets that code too.
         const error = e.code === 'key_acl_failed'
             ? e
-            : Object.assign(new Error(`cannot restrict ${dir}: ${e.message}`), { code: 'key_acl_failed', cause: e });
+            : Object.assign(new Error(`cannot restrict ${dir}: ${e.message}`, { cause: e }), { code: 'key_acl_failed' });
         dirFailed.set(dir, { at: Date.now(), error });
         throw error;
     }

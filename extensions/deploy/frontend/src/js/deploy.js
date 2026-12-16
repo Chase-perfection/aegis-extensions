@@ -168,7 +168,10 @@
             deploy_hostname_toast_off: 'Saved. $1 is kept for this site and starts answering once the shared listener is on: the steps are under Host name.',
             deploy_hostname_toast_on: 'Saved. $1 opens this site once a DNS record points it at this server.',
             deploy_hostname_toast_cleared: 'Name removed. The site answers on its port only.',
-            deploy_domains_name_waiting: '$1, not answering yet: shared listener off'
+            deploy_domains_name_waiting: '$1, not answering yet: shared listener off',
+            deploy_run_not_started: 'Not started',
+            deploy_save_slow: 'Still waiting for Aegis: a deployment or a restart is holding it. This updates when it answers.',
+            deploy_egress_restarting: 'Saved. The site is restarting with the new access; the previous version serves until the new one answers.'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -203,6 +206,9 @@
             deploy_card_pending: '$1 attend et sera déployé dès que la version précédente s\'arrête.',
             deploy_card_gave_up: 'Aegis a cessé de réessayer ce commit. Poussez un correctif, ou redéployez-le à la main.',
             deploy_now_cta: 'Déployer maintenant',
+            deploy_run_not_started: 'Non lancé',
+            deploy_save_slow: 'Aegis n\'a pas encore répondu : un déploiement ou un redémarrage l\'occupe. Ce message se met à jour dès qu\'il répond.',
+            deploy_egress_restarting: 'Enregistré. Le site redémarre avec le nouvel accès ; la version précédente sert jusqu\'à ce que la nouvelle réponde.',
             deploy_toast_live: '$1 : $2 est en ligne.',
             deploy_toast_queued: '$1 : $2 attend que la version précédente ne serve plus ses visiteurs.',
             deploy_sessions_title: 'Connectés en ce moment',
@@ -2519,6 +2525,21 @@
         syncRunWatch();
     }
 
+    /**
+     * "Saving." that does not stay "Saving." forever. A request still open
+     * after a few seconds says so, and that the page will update, instead of
+     * leaving the operator to guess whether anything is happening. Returns the
+     * function that cancels it, called once the answer arrives.
+     */
+    var SLOW_SAVE_MS = 6000;
+    function slowSaveNote(say) {
+        var timer = setTimeout(function () {
+            say(tr('deploy_save_slow',
+                'Still waiting for Aegis: a deployment or a restart is holding it. This updates when it answers.'));
+        }, SLOW_SAVE_MS);
+        return function () { clearTimeout(timer); };
+    }
+
     function consoleNote(msg) {
         var note = document.getElementById('deploy-run-note');
         if (!note) return;
@@ -2526,10 +2547,33 @@
         note.hidden = !msg;
     }
 
+    /**
+     * "Deploy now" under a run that waited on the previous version. The note
+     * above it says to use Deploy now, and the only one was on the project
+     * card, two pages away. Admins only, like the card's.
+     */
+    function consoleDeployNow(run) {
+        var note = document.getElementById('deploy-run-note');
+        if (!note || !isAdmin || (run.error !== 'queued' && run.error !== 'slot_busy')) return;
+        var now = el('button', 'dep-btn dep-btn-ghost dep-btn-small', tr('deploy_now_cta', 'Deploy now'));
+        now.type = 'button';
+        now.id = 'deploy-run-now';
+        now.addEventListener('click', function () { redeploy(run.projectId, now, null, true); });
+        note.appendChild(document.createTextNode(' '));
+        note.appendChild(now);
+    }
+
+    /**
+     * A run refused before it did anything: another deployment of the project
+     * was going, or the previous version was still serving its visitors. Not a
+     * failure of the commit, so not painted as one.
+     */
+    var NOT_STARTED = { busy: true, queued: true, slot_busy: true };
+
     function runStateOf(run) {
         if (run.status === 'running') return 'running';
         if (run.status === 'ready') return 'published';
-        if (run.status === 'cancelled') return 'cancelled';
+        if (run.status === 'cancelled' || NOT_STARTED[run.error]) return 'cancelled';
         return 'failed';
     }
 
@@ -2537,6 +2581,7 @@
         if (run.status === 'running') return tr('deploy_run_running', 'Building');
         if (run.status === 'ready') return tr('deploy_run_ready', 'Published');
         if (run.status === 'cancelled') return tr('deploy_run_cancelled', 'Cancelled');
+        if (NOT_STARTED[run.error]) return tr('deploy_run_not_started', 'Not started');
         return tr('deploy_run_failed', 'Failed');
     }
 
@@ -2741,6 +2786,7 @@
                     if (run.error) {
                         var entry = DEPLOY_ERRORS[run.error];
                         consoleNote(entry ? tr(entry[0], entry[1]) : run.error);
+                        consoleDeployNow(run);
                     }
                 }
                 consoleNeeds(run);
@@ -2837,6 +2883,13 @@
         main.appendChild(el('span', 'dep-listrow-sub',
             [run.sha ? run.sha.slice(0, 8) : '', run.branch, triggerLabel(run.trigger),
                 ago(run.startedAt)].filter(Boolean).join(' · ')));
+        // Why it ended, on the row: a refusal at 0.0 s used to read as a bare
+        // "Failed", and the reason was only in a console that said nothing.
+        if (run.status !== 'running' && run.status !== 'ready' && run.error && DEPLOY_ERRORS[run.error]) {
+            var why = DEPLOY_ERRORS[run.error];
+            main.appendChild(el('span', 'dep-listrow-sub',
+                why[2] ? tr(why[2], why[3]) : tr(why[0], why[1])));
+        }
         btn.appendChild(main);
         btn.appendChild(pill(runStateOf(run), runStateLabel(run)));
         if (run.endedAt) {
@@ -2937,9 +2990,18 @@
         }
     }
 
+    // One request at a time, like the console poll: a backend that takes longer
+    // than a tick to answer used to get a new request every tick on top of the
+    // ones it had not answered yet.
+    var refreshingRunning = false;
     function refreshRunning() {
+        if (refreshingRunning) return Promise.resolve();
+        refreshingRunning = true;
         return window.api('/api/deploy/runs')
-            .then(function (r) { return readJson(r, 'runs'); })
+            .then(function (r) { refreshingRunning = false; return readJson(r, 'runs'); }, function (e) {
+                refreshingRunning = false;
+                throw e;
+            })
             .then(function (data) {
                 if (!data || !data.success) return undefined;
                 var before = Object.keys(runningRuns).length;
@@ -3357,7 +3419,7 @@
         wrap.appendChild(note);
         save.addEventListener('click', function () { saveHostname(project, field, save, note); });
         field.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && isAdmin) saveHostname(project, field, save, note);
+            if (e.key === 'Enter' && !e.isComposing && isAdmin) saveHostname(project, field, save, note);
         });
 
         var rows = el('div', 'dep-rows');
@@ -3444,7 +3506,7 @@
 
             bgo.addEventListener('click', function () { changeBranch(project, bin, bgo, bnote); });
             bin.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) changeBranch(project, bin, bgo, bnote);
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) changeBranch(project, bin, bgo, bnote);
             });
         }
 
@@ -3935,7 +3997,7 @@
 
         add.addEventListener('click', create);
         branchIn.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && isAdmin) create();
+            if (e.key === 'Enter' && !e.isComposing && isAdmin) create();
         });
 
         return block;
@@ -3994,7 +4056,7 @@
             });
             // The default first: it is the branch the operator means most of
             // the time, and scrolling past it to find it reads as an oversight.
-            var ordered = names.slice().sort(function (a, b) {
+            var ordered = names.toSorted(function (a, b) {
                 if (a === defaultBranch) return -1;
                 if (b === defaultBranch) return 1;
                 return 0;
@@ -4533,7 +4595,7 @@
 
         td.addEventListener('click', open);
         td.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') { ev.preventDefault(); open(); }
+            if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); open(); }
         });
     }
 
@@ -4804,6 +4866,7 @@
             }
             add.disabled = true;
             say(tr('deploy_auth_working', 'Saving.'));
+            var answered = slowSaveNote(say);
             window.api('/api/deploy/projects/' + encodeURIComponent(project.id) + '/env', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -4811,7 +4874,7 @@
                     entries: [{ key: key, value: valueIn.value, target: targetIn.value }]
                 })
             })
-                .then(function (r) { return readJson(r, 'env save'); })
+                .then(function (r) { answered(); return readJson(r, 'env save'); })
                 .then(function (data) {
                     add.disabled = !isAdmin;
                     if (!data || !data.success) {
@@ -4827,6 +4890,7 @@
                     say(savedText());
                 })
                 .catch(function (e) {
+                    answered();
                     add.disabled = !isAdmin;
                     say(unreachable());
                     console.error('[Deploy] env save failed:', e);
@@ -4864,7 +4928,7 @@
         // and behaving like one costs two listeners.
         [keyIn, valueIn].forEach(function (field) {
             field.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) saveVar();
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) saveVar();
             });
         });
 
@@ -4886,6 +4950,8 @@
     var EGRESS_APPLIED = {
         restarted: ['deploy_egress_restarted', 'Done. The site restarted with the new access.'],
         next_start: ['deploy_egress_next', 'Saved. It applies at the next deployment or start of the site.'],
+        restarting: ['deploy_egress_restarting',
+            'Saved. The site is restarting with the new access; the previous version serves until the new one answers.'],
         restart_failed: ['deploy_egress_restart_failed',
             'Saved, but the site did not restart: the previous version is still serving. Redeploy to apply it.']
     };
@@ -4987,13 +5053,14 @@
             btn.disabled = true;
             command.hidden = true;
             say(tr('deploy_auth_working', 'Saving.'));
+            var answered = slowSaveNote(say);
             var init = { method: method };
             if (body) {
                 init.headers = { 'Content-Type': 'application/json' };
                 init.body = JSON.stringify(body);
             }
             window.api('/api/deploy/projects/' + encodeURIComponent(project.id) + '/egress', init)
-                .then(function (r) { return readJson(r, 'egress'); })
+                .then(function (r) { answered(); return readJson(r, 'egress'); })
                 .then(function (data) {
                     btn.disabled = !isAdmin;
                     if (data && data.success) {
@@ -5023,6 +5090,7 @@
                     say(errorText(data && data.error));
                 })
                 .catch(function (e) {
+                    answered();
                     btn.disabled = !isAdmin;
                     say(tr('deploy_auth_unreachable',
                         'Aegis did not answer. Check the backend is running, then reload this page.'));
@@ -5042,7 +5110,7 @@
         });
         [hostIn, portIn].forEach(function (field) {
             field.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && isAdmin) open.click();
+                if (e.key === 'Enter' && !e.isComposing && isAdmin) open.click();
             });
         });
 
@@ -6525,7 +6593,7 @@
                 e.preventDefault();
                 var n = results.length;
                 highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
-            } else if (e.key === 'Enter') {
+            } else if (e.key === 'Enter' && !e.isComposing) {
                 // Only when a row is on offer. Enter in a field that is not
                 // offering anything belongs to whatever else is listening.
                 if (!list.hidden && active >= 0) {
@@ -7468,11 +7536,19 @@
         });
     }
 
+    var watchingCommits = false;
     function watchCommits() {
         // Hidden tab, or the operator left the Deploy page: nothing to tell.
         if (document.hidden || !document.getElementById('deploy-projects')) return;
+        // The previous tick has not been answered: asking again only adds to
+        // what a busy backend has to get through.
+        if (watchingCommits) return;
+        watchingCommits = true;
         window.api('/api/deploy/projects')
-            .then(function (r) { return readJson(r, '/api/deploy/projects'); })
+            .then(function (r) { watchingCommits = false; return readJson(r, '/api/deploy/projects'); }, function (e) {
+                watchingCommits = false;
+                throw e;
+            })
             .then(function (p) {
                 var list = (p && p.projects) || [];
                 if (!sameCommits(commitsOf(list), seenCommits)) return loadProjects();
@@ -7637,12 +7713,17 @@
         var nbtn = document.getElementById('deploy-new-btn');
         if (nbtn) nbtn.addEventListener('click', function () { submitDeploy(nbtn); });
 
-        // The plan sidecar restates the form, so it follows every keystroke in
-        // it rather than waiting for a submit that may never come.
-        ['url', 'branch', 'root', 'install', 'buildcmd', 'outputdir'].forEach(function (id) {
-            var field = document.getElementById('deploy-new-' + id);
-            if (field) field.addEventListener('input', renderPlan);
-        });
+        // The plan sidecar restates the form, so it follows every change in it
+        // rather than waiting for a submit that may never come. Listened to on
+        // the form and not field by field: the list of ids left out the start
+        // command, so a pasted one never reached the plan, and `change` as well
+        // as `input` so autofill and a picked suggestion count too.
+        var newForm = document.getElementById('deploy-new-url');
+        newForm = newForm && newForm.closest('.dep-form');
+        if (newForm) {
+            newForm.addEventListener('input', renderPlan);
+            newForm.addEventListener('change', renderPlan);
+        }
 
         // On `change` and not on `input`: the branch list is a call to GitHub,
         // and a URL is not a repository until the operator stops typing it.

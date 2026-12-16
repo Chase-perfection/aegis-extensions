@@ -65,7 +65,8 @@ function fakeRouter() {
     return router;
 }
 
-function world(over) {
+function world(over, opts) {
+    opts = opts || {};
     const slug = `t${Math.random().toString(36).slice(2, 8)}`;
     const root = path.join(DATA_ROOT, 'tenants', slug);
     const tenantPaths = { root, deploy: path.join(root, 'deploy') };
@@ -82,7 +83,12 @@ function world(over) {
             if (!p) { res.status(404).json({ success: false, error: 'unknown_project' }); return null; }
             return p;
         },
-        startCurrent: async ({ project: p }) => { w.starts.push(projectEgress.of(p)); return { port: 3400 }; }
+        startCurrent: async ({ project: p }) => {
+            if (opts.startMs) await new Promise((r) => setTimeout(r, opts.startMs));
+            w.starts.push(projectEgress.of(p));
+            return { port: 3400 };
+        },
+        answerWithinMs: opts.answerWithinMs
     });
     w.req = (body, role) => ({
         role: role || 'admin', body: body || {}, params: { id: 'site' },
@@ -272,6 +278,24 @@ test('a project on a database opens its internal service too, and the process re
         storageNetwork._setRunner(null);
         if (before === undefined) delete process.env.AEGIS_DEPLOY_FIREWALL;
         else process.env.AEGIS_DEPLOY_FIREWALL = before;
+    }
+});
+
+test('a slow restart answers "restarting" in bounded time and still completes', async () => {
+    approve('192.0.2.98:1433\n');
+    const w = world(null, { startMs: 400, answerWithinMs: 50 });
+    runtime._running.set(`${w.slug}/site`, { slot: 0, port: 3150, account: 'run-a' });
+    try {
+        const t0 = Date.now();
+        const r = await w.router.call('post', BASE, w.req({ host: '192.0.2.98', port: 1433 }));
+        assert.strictEqual(r.statusCode, 200);
+        assert.strictEqual(r.body.applied, 'restarting');
+        assert.ok(Date.now() - t0 < 350, 'the page waited for the whole restart');
+        assert.deepStrictEqual(w.starts, [], 'answered before the restart ended');
+        await new Promise((res) => setTimeout(res, 500));
+        assert.deepStrictEqual(w.starts, [{ host: '192.0.2.98', port: 1433 }], 'the restart was dropped');
+    } finally {
+        runtime._running.delete(`${w.slug}/site`);
     }
 });
 

@@ -46,6 +46,25 @@ test('a runtime key is reported, never applied behind a running project', () => 
         'a static project was turned into a process by a file in a branch');
 });
 
+test('a start command the project already has is not reported', () => {
+    const r = live.apply(Object.assign({}, PROJECT, { startCmd: 'node API/api.js' }), { startCmd: 'node API/api.js' });
+    assert.deepStrictEqual(r.reported, []);
+    assert.strictEqual(r.say, null, 'nothing to say when branch and project agree');
+});
+
+test('a real difference names both values', () => {
+    const r = live.apply(Object.assign({}, PROJECT, { startCmd: 'node a.js' }), { startCmd: 'node b.js' });
+    assert.match(r.say, /startCmd \(branch "node b\.js", project "node a\.js"\) differs/);
+});
+
+test('the clone compares with the project values, not with nothing', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'cloner.js'), 'utf8');
+    const call = src.slice(src.indexOf('manifestLive.apply('), src.indexOf('declared.config);'));
+    assert.ok(!/startCmd:\s*null/.test(call), 'startCmd: null makes every deployment report a difference');
+    assert.match(call, /args\.dbFile/);
+    assert.match(call, /args\.migrationsDir/);
+});
+
 test('a manifest that declares nothing changes nothing', () => {
     const r = live.apply(PROJECT, {});
     assert.deepStrictEqual(r.applied, []);

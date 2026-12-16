@@ -343,3 +343,53 @@ test('a manifest that will not parse refuses instead of being ignored', async ()
         github.readRepoFile = real;
     }
 });
+
+test('a new project is listed while its first build runs, and a variable set then survives it', async () => {
+    const cloner = require('../cloner');
+    const real = cloner.cloneToCurrent;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let entered;
+    const started = new Promise((r) => { entered = r; });
+    cloner.cloneToCurrent = async () => {
+        entered();
+        await held;
+        throw Object.assign(new Error('stopped by the test'), { code: 'deploy_failed' });
+    };
+    try {
+        const creating = call('POST /api/deploy/projects', request({
+            runId: 'firstbuildlisted1',
+            repoUrl: 'https://github.com/acme/listed',
+            branch: 'main'
+        }));
+        await started;
+
+        const listed = projectStore.listProjects(pathsFor('acme')).find((p) => p.repoFullName === 'acme/listed');
+        assert.ok(listed, 'the project is not on the list until its first build ends');
+        assert.equal(listed.lastSha, undefined);
+
+        const twin = await call('POST /api/deploy/projects', request({
+            runId: 'firstbuildtwin001',
+            repoUrl: 'https://github.com/acme/listed',
+            branch: 'main'
+        }));
+        assert.equal(twin.status, 409, 'a second click created the site again');
+        assert.equal(twin.body.error, 'busy');
+
+        const put = await call('PUT /api/deploy/projects/:id/env', Object.assign(request({
+            entries: [{ key: 'API_URL', value: 'http://10.0.0.5', target: 'all' }]
+        }), { params: { id: listed.id } }));
+        assert.equal(put.status, 200);
+
+        release();
+        const answer = await creating;
+        assert.equal(answer.status, 502);
+
+        const after = projectStore.getProject(pathsFor('acme'), listed.id);
+        assert.ok(after.env && after.env.some((e) => e.key === 'API_URL'),
+            'the end of the build wrote back the record it started from');
+        assert.equal(after.lastError, 'deploy_failed');
+    } finally {
+        cloner.cloneToCurrent = real;
+    }
+});

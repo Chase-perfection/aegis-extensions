@@ -180,7 +180,7 @@ test('the count clears itself when the deployment ends', async () => {
 // repository has been parsed, so it is briefly a run with no project. Keyed by
 // project id, its entry went in under '' and was never removed.
 test('a run with no project yet is still counted, and still cleared', async () => {
-  const map = stubs([run({ projectId: '', projectName: 'Starting' })]);
+  const map = stubs([run({ projectId: '', projectName: 'Démarrage' })]);
   const { page, close } = await openPage(
     browser, server.url + '/pages/deploy.html#runs', map);
   try {
@@ -261,7 +261,7 @@ test('the console clears the count on the poll, not five seconds later', async (
   // repository has been parsed. This is the id the entry was filed under.
   map['/api/deploy/runs/run-aaaaaaaa'] = {
     success: true,
-    run: run({ projectId: '', projectName: 'Starting', stages: [] })
+    run: run({ projectId: '', projectName: 'Démarrage', stages: [] })
   };
 
   const { page, close } = await openPage(
@@ -303,11 +303,11 @@ test('a project the sweep has given up on says so on its card', async () => {
   try {
     await page.waitForSelector('#deploy-project-list .dep-card', { timeout: 15000 });
     const text = await readCardText(page);
-    assert.match(text, /stopped retrying/i,
+    assert.match(text, /cessé de réessayer/i,
       'the card must say the sweep has stopped');
     // The refusal itself stays: what is wrong and what Aegis is doing about it
     // are two different sentences.
-    assert.match(text, /built/i, 'the needs_build refusal is still shown');
+    assert.match(text, /construit/i, 'the needs_build refusal is still shown');
   } finally {
     await close();
   }
@@ -320,8 +320,8 @@ test('a project still being retried says nothing about giving up', async () => {
   try {
     await page.waitForSelector('#deploy-project-list .dep-card', { timeout: 15000 });
     const text = await readCardText(page);
-    assert.doesNotMatch(text, /stopped retrying/i);
-    assert.match(text, /built/i, 'the refusal is shown either way');
+    assert.doesNotMatch(text, /cessé de réessayer/i);
+    assert.match(text, /construit/i, 'the refusal is shown either way');
   } finally {
     await close();
   }

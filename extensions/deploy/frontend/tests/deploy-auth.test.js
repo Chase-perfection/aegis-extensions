@@ -179,8 +179,8 @@ test('the selector offers the vocabulary the backend sent, with the stored metho
         const sel = await readSelector(page, 'site-a');
         assert.strictEqual(sel.value, 'ldap');
         assert.deepStrictEqual(sel.options, [
-            { value: 'none', label: 'None. Serve this site to anyone who can reach it' },
-            { value: 'ldap', label: 'Directory login (LDAP / Active Directory)' }
+            { value: 'none', label: 'Aucune. Servir ce site à quiconque peut l\'atteindre' },
+            { value: 'ldap', label: 'Connexion annuaire (LDAP / Active Directory)' }
         ]);
     } finally {
         await close();
@@ -257,18 +257,18 @@ async function applyAndRead(page, siteId) {
     });
     await page.evaluate((id) => {
         const row = document.getElementById('deploy-auth-method-' + id).closest('.dep-auth-site');
-        [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Apply').click();
+        [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Appliquer').click();
     }, siteId);
     // Not "the note changed": the row blanks its note while the request is out,
     // so a wait that accepts any change reads the blank and asserts against ''.
     // The card is rebuilt by the project reload a save triggers, so the element
-    // can be gone for a tick, and "Saving." is not the answer being waited for.
+    // can be gone for a tick, and 'Enregistrement en cours.' is not the answer being waited for.
     await page.waitForFunction(
         (id) => {
             const sel = document.getElementById('deploy-auth-method-' + id);
             const note = sel && sel.closest('.dep-auth-site').querySelector('.dep-auth-site-note');
             const text = note ? note.textContent.trim() : '';
-            return !!note && !note.hidden && text !== '' && text !== 'Saving.';
+            return !!note && !note.hidden && text !== '' && text !== 'Enregistrement en cours.';
         },
         { timeout: 5000 },
         siteId
@@ -298,7 +298,7 @@ test('Apply sends the method and the enabled mirror together', async () => {
         });
         // The tab is rebuilt by the project reload that follows a save. The
         // confirmation has to survive that, or the operator sees nothing happen.
-        assert.strictEqual(await page.$eval('.dep-auth-site-note', (n) => n.textContent.trim()), 'Saved.');
+        assert.strictEqual(await page.$eval('.dep-auth-site-note', (n) => n.textContent.trim()), 'Enregistré.');
     } finally {
         await close();
     }
@@ -333,7 +333,7 @@ test('a refused method names the refusal rather than the generic sentence', asyn
         await applyAndRead(page, 'site-a');
         const note = await page.$eval('.dep-auth-site-note', (n) => n.textContent.trim());
         assert.strictEqual(note,
-            'Aegis does not know that authentication method. Reload the page and pick one from the list.');
+            'Aegis ne connaît pas cette méthode d\'authentification. Rechargez la page et choisissez-en une dans la liste.');
     } finally {
         await close();
     }
@@ -396,10 +396,9 @@ test('the fill button writes the empty fields and leaves a typed one alone', asy
         assert.strictEqual(form.userFilter, '(&(objectClass=user)(sAMAccountName={username}))');
         assert.strictEqual(form.userDnTemplate, '{username}@corp.local');
         assert.strictEqual(form.groupAttribute, 'memberOf');
-        assert.strictEqual(form.note,
-            'Filled 4 empty field(s) from the last audit, which names corp.local. Check them, add the '
-            + 'service account, then save. LDAPS is suggested because a password crosses this '
-            + 'connection; switch to ldap:// only if the controller has no certificate.');
+        // The source and the domain are what this test pins; the rest of the
+        // sentence is the translation table's.
+        assert.match(form.note, /^4 champ\(s\) vide\(s\) rempli\(s\) .+dernier audit, qui nomme corp\.local\./);
     } finally {
         await close();
     }
@@ -413,7 +412,7 @@ test('an unconfigured pane opens on a proposal rather than on a blank form', asy
         const form = await readForm(page);
         assert.strictEqual(form.url, 'ldaps://corp.local:636');
         assert.strictEqual(form.baseDn, 'DC=corp,DC=local');
-        assert.ok(form.note.startsWith('Filled 5 empty field(s) from the last audit'), form.note);
+        assert.match(form.note, /^5 champ\(s\) vide\(s\) rempli\(s\) .+dernier audit/);
     } finally {
         await close();
     }
@@ -428,8 +427,8 @@ test('nothing to go on says so, and writes nothing', async () => {
         assert.strictEqual(form.url, '');
         assert.strictEqual(form.baseDn, '');
         assert.strictEqual(form.note,
-            'Aegis has nothing to go on yet: no audit has named a domain and this server is not '
-            + 'joined to one. Type the address and the search base.');
+            'Aegis n\'a encore aucune piste : aucun audit n\'a nommé de domaine et ce serveur n\'est '
+            + 'joint à aucun. Saisissez l\'adresse et la base de recherche.');
     } finally {
         await close();
     }
@@ -521,8 +520,8 @@ test('an untrusted authority is shown with its fingerprint and a button that tru
         assert.match(cert.text, /CN=CORP-CA/, 'the authority is named');
         assert.strictEqual(cert.print.trim(), FINGERPRINT,
             'the fingerprint is what the operator compares, so it has to be on screen verbatim');
-        assert.deepStrictEqual(cert.buttons, ['Trust this authority']);
-        assert.strictEqual(await readState(page), 'Not reachable');
+        assert.deepStrictEqual(cert.buttons, ['Faire confiance à cette autorité']);
+        assert.strictEqual(await readState(page), 'Injoignable');
     } finally {
         await close();
     }
@@ -549,7 +548,7 @@ test('trusting the authority re-checks and the pane reports the connection', asy
         await page.click('#deploy-auth-cert button');
 
         await page.waitForFunction(
-            () => document.getElementById('deploy-auth-state').textContent.trim() === 'Connected',
+            () => document.getElementById('deploy-auth-state').textContent.trim() === 'Connecté',
             { timeout: 5000 });
 
         // Trusting must never be a quiet switch-off of the check, so the pane
@@ -560,7 +559,7 @@ test('trusting the authority re-checks and the pane reports the connection', asy
         });
         assert.strictEqual(pinned.hidden, false);
         assert.match(pinned.text, /CN=CORP-CA/);
-        assert.match(pinned.text, /Stop trusting these/);
+        assert.match(pinned.text, /Ne plus approuver/);
         assert.strictEqual((await readCert(page)).hidden, true, 'the panel closes once it is answered');
     } finally {
         await close();
@@ -582,14 +581,14 @@ test('a certificate for another name offers that name instead of an instruction'
         await page.click('#deploy-auth-test');
         await waitForCert(page);
         const cert = await readCert(page);
-        assert.deepStrictEqual(cert.buttons, ['Use dc01.corp.local instead']);
+        assert.deepStrictEqual(cert.buttons, ['Utiliser dc01.corp.local à la place']);
 
         // The repair rewrites the host and keeps the port and the scheme the
         // operator chose, because only one of the three was wrong.
         stubs['deploy/auth/test'] = { success: true, bound: true };
         await page.click('#deploy-auth-cert button');
         await page.waitForFunction(
-            () => document.getElementById('deploy-auth-state').textContent.trim() === 'Connected',
+            () => document.getElementById('deploy-auth-state').textContent.trim() === 'Connecté',
             { timeout: 5000 });
 
         const url = await page.evaluate(() => document.getElementById('deploy-auth-url').value);
@@ -612,7 +611,7 @@ test('an expired certificate is shown without a button that cannot help', async 
         // Nothing on this page renews a certificate, and offering a button that
         // pretends otherwise costs a click and teaches the wrong thing.
         assert.deepStrictEqual(cert.buttons, []);
-        assert.match(cert.text, /renewed on the controller/);
+        assert.match(cert.text, /renouvelé sur le contrôleur/);
     } finally {
         await close();
     }
@@ -944,7 +943,7 @@ test('no match says so instead of opening an empty list', async () => {
         await page.type('#deploy-auth-people-site-a', 'zz');
         await page.waitForSelector('.dep-auth-suggest-status:not([hidden])', { timeout: 5000 });
         assert.strictEqual(await page.$eval('.dep-auth-suggest-status', (p) => p.textContent.trim()),
-            'Nobody in the directory matches that.');
+            'Personne dans l\'annuaire ne correspond.');
         assert.strictEqual((await readPicker(page)).open, false);
     } finally {
         await close();
@@ -957,7 +956,7 @@ test('a tenant with no directory is told where to connect one', async () => {
         await page.type('#deploy-auth-people-site-a', 'ab');
         await page.waitForSelector('.dep-auth-suggest-status:not([hidden])', { timeout: 5000 });
         assert.strictEqual(await page.$eval('.dep-auth-suggest-status', (p) => p.textContent.trim()),
-            'Connect the directory first, under Authentication in the side menu.');
+            'Connectez d\'abord l\'annuaire, sous Authentification dans le menu latéral.');
     } finally {
         await close();
     }
@@ -985,7 +984,7 @@ test('the project page has an Authentication tab, and it is the current one', as
         const tab = await page.$eval('.dep-tab.is-current', (a) => ({
             href: a.getAttribute('href'), text: a.textContent.trim()
         }));
-        assert.deepStrictEqual(tab, { href: '#project/site-a/authentification', text: 'Authentication' });
+        assert.deepStrictEqual(tab, { href: '#project/site-a/authentification', text: 'Authentification' });
     } finally {
         await close();
     }
