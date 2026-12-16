@@ -99,6 +99,11 @@ function redact(text) {
     return text.replace(/x-access-token:[^@\s]+@/g, 'x-access-token:***@');
 }
 
+/** The same URL without its `user:password@` part. */
+function withoutCredentials(url) {
+    return String(url).replace(/^(https?:\/\/)[^@/]*@/i, '$1');
+}
+
 /**
  * Whether Windows refuses to store this repository path.
  *
@@ -137,6 +142,12 @@ async function fetchBranch({ url, branch, staging, signal, say }) {
     const streamed = { signal, onOutput: (text) => say.log(text) };
     await run(gitExe(), ['clone', '--no-checkout', '--depth', '1', '--single-branch', '--branch', branch, url, staging],
         streamed);
+    // Git records the clone URL, token included, as origin in .git/config, and
+    // the clone is copied into the build workspace where the repository's own
+    // install and build commands run. Nothing fetches again from this clone,
+    // so origin keeps the repository's address and loses the token, before
+    // anything else reads the folder.
+    await run(gitExe(), ['-C', staging, 'remote', 'set-url', 'origin', withoutCredentials(url)], { signal });
 
     // A large tree lists past execFile's 1 MB default.
     const listed = (await run(gitExe(), ['-C', staging, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'],
@@ -464,7 +475,9 @@ async function cloneToCurrent(args) {
         say.stage('check', 'running', byProcess
             ? 'the start command answering on its port'
             : 'index.html in the served directory');
-        assertNoSymlinks(served);
+        // The boundary is the folder `served` was cut from: the clone for a
+        // `rootDir` (a committed symlink on the way to it), the copy for a build.
+        assertNoSymlinks(served, served === buildOutput ? buildOutput : staging);
 
         if (byProcess) {
             // No index.html to look for: this project is served by a process,

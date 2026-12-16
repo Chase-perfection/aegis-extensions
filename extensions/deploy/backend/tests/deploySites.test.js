@@ -62,6 +62,53 @@ test('resolveFile refuses a segment that is not valid percent-encoding', () => {
     assert.strictEqual(resolveFile(site, ['%ZZ']), null);
 });
 
+// aegis.access.json decides on the URL as accessPolicy.normalisePath reads it,
+// where `/` is the only separator. Windows reads more into a name than that, so
+// a URL can name a protected file in a spelling the policy does not recognise.
+// resolveFile refuses every such spelling instead of serving it.
+test('resolveFile refuses a segment Windows reads as a separator or a stream', () => {
+    const { site } = tmpTree();
+    for (const attempt of [
+        ['index.html%5C..%5Cassets%5Capp.css'],   // the policy sees one segment
+        ['index.html\\..\\assets\\app.css'],
+        ['assets', 'app.css::$DATA'],
+        ['assets', 'app.css%3A%3A%24DATA']
+    ]) {
+        assert.strictEqual(resolveFile(site, attempt), null, `${attempt.join('/')} must not resolve`);
+    }
+});
+
+test('resolveFile refuses a name Windows would rewrite into another one', () => {
+    const { site } = tmpTree();
+    for (const attempt of [
+        ['assets.', 'app.css'],
+        ['assets', 'app.css.'],
+        ['assets%20', 'app.css'],
+        ['assets', 'app.css%20']
+    ]) {
+        assert.strictEqual(resolveFile(site, attempt), null, `${attempt.join('/')} must not resolve`);
+    }
+});
+
+test('resolveFile refuses an 8.3 short name for a long one', (t) => {
+    const { site } = tmpTree();
+    fs.mkdirSync(path.join(site, 'protectedarea'));
+    fs.writeFileSync(path.join(site, 'protectedarea', 'page.html'), 'private');
+    if (!fs.existsSync(path.join(site, 'PROTEC~1'))) {
+        t.skip('this volume does not generate 8.3 names');
+        return;
+    }
+    assert.strictEqual(resolveFile(site, ['PROTEC~1', 'page.html']), null);
+    assert.strictEqual(resolveFile(site, ['protectedarea', 'page.html']),
+        path.join(site, 'protectedarea', 'page.html'));
+});
+
+test('resolveFile still serves a name in another case', () => {
+    const { site } = tmpTree();
+    const served = resolveFile(site, ['Assets', 'App.css']);
+    assert.ok(served && served.toLowerCase() === path.join(site, 'assets', 'app.css').toLowerCase());
+});
+
 test('resolveFile gives no directory listing when index.html is missing', () => {
     const { site } = tmpTree();
     assert.strictEqual(resolveFile(site, ['assets']), null);

@@ -308,7 +308,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         if (!fs.existsSync(built)) {
             throw Object.assign(new Error(`build did not produce ${outputDir}`), { code: 'needs_build' });
         }
-        assertNoSymlinks(built);
+        assertNoSymlinks(built, workspace);
         return built;
     } finally {
         // A build that threw still wrote whatever explains why, and that tail is

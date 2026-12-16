@@ -107,12 +107,22 @@ function send(res, status, body) {
  * Containment is checked after resolution rather than by looking for `..` in the
  * URL, because encodings make that check unreliable and `path.relative` answers
  * the question that matters: is the resolved file inside the site.
+ *
+ * The file must also be named in the URL the way it is named on disk, give or
+ * take case. `aegis.access.json` decides on the URL as
+ * `accessPolicy.normalisePath` reads it, with `/` as the only separator, and
+ * Windows reads more into a name than that: `\` is a separator, `:` opens a
+ * stream (`page.html::$DATA`), a trailing dot or space is dropped (`admin.`),
+ * and an 8.3 short name (`ADMIN~1`) stands for the long one. Each would name a
+ * protected file in a spelling the policy does not recognise. `\` and `:` are
+ * refused outright, because `path.resolve` already honours `\` before the disk
+ * is asked; the rest are caught by comparing the request with the real path.
  */
 function resolveFile(root, rest) {
     const decoded = rest.map((seg) => {
         try { return decodeURIComponent(seg); } catch (_) { return null; }
     });
-    if (decoded.some((seg) => seg === null)) return null;
+    if (decoded.some((seg) => seg === null || /[\\:]/.test(seg))) return null;
 
     const target = path.resolve(root, ...decoded);
     const inside = path.relative(root, target);
@@ -120,6 +130,11 @@ function resolveFile(root, rest) {
 
     let stat;
     try { stat = fs.statSync(target); } catch (_) { return null; }
+    let real;
+    try {
+        real = path.relative(fs.realpathSync.native(root), fs.realpathSync.native(target));
+    } catch (_) { return null; }
+    if (real.toLowerCase() !== inside.toLowerCase()) return null;
     if (stat.isDirectory()) {
         // No directory listings: a site with no index.html at that path has
         // nothing to show, and a listing would publish the tree.

@@ -79,6 +79,33 @@ test('fetchBranch checks out the rest and names what it left out', { skip: proce
     }
 });
 
+// The clone URL carries the installation token, and git records that URL in
+// .git/config. The clone is then copied into the build workspace, where the
+// repository's own install and build commands can read it. `insteadOf` lets a
+// token-bearing https URL clone from a local bare repository, offline.
+test('fetchBranch leaves no credential in the clone', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-portable-'));
+    const tokenUrl = 'https://x-access-token:ghs_planted_secret@github.com/owner/repo.git';
+    const saved = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'].map((k) => [k, process.env[k]]);
+    try {
+        const { url } = bareRepoWith(root, { 'index.html': 'a\n' });
+        process.env.GIT_CONFIG_COUNT = '1';
+        process.env.GIT_CONFIG_KEY_0 = `url.${url}.insteadOf`;
+        process.env.GIT_CONFIG_VALUE_0 = tokenUrl;
+        const staging = path.join(root, 'staging');
+        await cloner.fetchBranch({ url: tokenUrl, branch: 'main', staging, say: { stage() { }, log() { } } });
+
+        const config = fs.readFileSync(path.join(staging, '.git', 'config'), 'utf8');
+        assert.ok(!config.includes('ghs_planted_secret'), 'the token is not left in .git/config');
+        assert.ok(config.includes('https://github.com/owner/repo.git'), 'origin still names the repository');
+    } finally {
+        for (const [k, v] of saved) {
+            if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        }
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test('fetchBranch on an ordinary repository skips nothing', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-portable-'));
     try {
