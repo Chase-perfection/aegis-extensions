@@ -162,7 +162,7 @@ test('the gear appears once the backend offers it, and only then', async () => {
       };
     });
     assert.deepStrictEqual(gear, {
-      count: 1, href: '#project/site-a/storage', label: 'Data storage', hasIcon: true,
+      count: 1, href: '#project/site-a/storage', label: 'Stockage des données', hasIcon: true,
       rightOfUrl: true, sameRow: true, tabs: 8
     }, 'one gear, right of the address, and no ninth tab');
     await shot(page, '1-gear');
@@ -216,9 +216,9 @@ test('the landing says where the data is and offers the setup', async () => {
     }));
     assert.deepStrictEqual(seen, {
       tabs: 0,
-      cards: [{ title: 'Local files', active: true, lines: 3 }, { title: 'External database', active: false, lines: 3 }],
-      state: 'The data is in local files on this server',
-      buttons: ['Set up an external database'],
+      cards: [{ title: 'Fichiers locaux', active: true, lines: 3 }, { title: 'Base de données externe', active: false, lines: 3 }],
+      state: 'Les données sont dans des fichiers locaux, sur ce serveur',
+      buttons: ['Configurer une base externe'],
       back: '#project/site-a/data'
     });
     await shot(page, '2-landing');
@@ -233,7 +233,7 @@ test('step 1: every field has a callout tied to it, the text follows the type, a
   try {
     await waitForProjects(page);
     await page.waitForSelector('.dep-storage-card');
-    await clickButton(page, 'Set up an external database');
+    await clickButton(page, 'Configurer une base externe');
     await waitForStep(page, 1);
 
     const form = await page.evaluate(() => {
@@ -258,35 +258,35 @@ test('step 1: every field has a callout tied to it, the text follows the type, a
         host: document.getElementById('dep-storage-host-help').textContent
       };
     });
-    assert.deepStrictEqual(form.steps, ['Address', 'Credentials', 'Checks', 'Data', 'Switch']);
+    assert.deepStrictEqual(form.steps, ['Adresse', 'Identifiants', 'Vérifications', 'Données', 'Bascule']);
     assert.strictEqual(form.fields.length, 6, 'six fields were expected in step 1');
     for (const f of form.fields) {
       assert.deepStrictEqual(f, { id: f.id, tied: true, labelled: true, hasText: true, besideField: true, arrow: true }, f.id);
     }
-    assert.match(form.host, /Supabase stack/);
+    assert.match(form.host, /stack Supabase/);
     await shot(page, '3-step-address');
 
     // The same field is found somewhere else on a plain server.
     await page.select('#dep-storage-kind', 'postgres');
-    assert.match(await page.$eval('#dep-storage-host-help', (n) => n.textContent), /Postgres server/);
+    assert.match(await page.$eval('#dep-storage-host-help', (n) => n.textContent), /serveur Postgres/);
     await page.select('#dep-storage-kind', 'supabase');
 
     await fill(page, 'dep-storage-host', '10.0.0.10');
     await fill(page, 'dep-storage-port', '5432');
     await fill(page, 'dep-storage-database', 'postgres');
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await page.waitForSelector('.dep-approve .dep-row-fix', { timeout: 5000 });
     const approve = await page.evaluate(() => ({
       command: document.querySelector('.dep-approve .dep-row-fix').textContent,
       title: document.querySelector('.dep-approve .dep-row-label').textContent.trim(),
       step: document.querySelector('.dep-step.is-current .dep-step-num').textContent.trim()
     }));
-    assert.deepStrictEqual(approve, { command: COMMAND, title: 'This address is not approved on this server yet', step: '1' });
+    assert.deepStrictEqual(approve, { command: COMMAND, title: 'Cette adresse n\'est pas encore approuvée sur ce serveur', step: '1' });
     await shot(page, '4-not-approved');
 
     // The administrator ran the command. Same button, new answer.
     table[STORAGE + '/check'] = checks('login', 'no_password');
-    await clickButton(page, 'Check again');
+    await clickButton(page, 'Vérifier à nouveau');
     await waitForStep(page, 2);
     assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.dep-guided').length), 2);
     assert.strictEqual(await page.$eval('#dep-storage-password', (i) => i.type), 'password');
@@ -302,10 +302,10 @@ test('a field the server refuses is marked, named and focused', async () => {
   try {
     await waitForProjects(page);
     await page.waitForSelector('.dep-storage-card');
-    await clickButton(page, 'Set up an external database');
+    await clickButton(page, 'Configurer une base externe');
     await waitForStep(page, 1);
     await fill(page, 'dep-storage-host', 'http://db');
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await page.waitForFunction(() => document.getElementById('dep-storage-host').getAttribute('aria-invalid') === 'true');
     const seen = await page.evaluate(() => ({
       error: [...document.querySelectorAll('.dep-field-error')].filter((e) => !e.hidden).map((e) => e.textContent),
@@ -313,7 +313,7 @@ test('a field the server refuses is marked, named and focused', async () => {
       step: document.querySelector('.dep-step.is-current .dep-step-num').textContent.trim()
     }));
     assert.deepStrictEqual(seen, {
-      error: ['The host is a name or an IPv4 address, with no http:// and no port.'],
+      error: ['L\'hôte est un nom ou une adresse IPv4, sans http:// et sans port.'],
       focused: 'dep-storage-host', step: '1'
     });
   } finally {
@@ -327,12 +327,12 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
   try {
     await waitForProjects(page);
     await page.waitForSelector('.dep-storage-card');
-    await clickButton(page, 'Set up an external database');
+    await clickButton(page, 'Configurer une base externe');
     await waitForStep(page, 1);
     await fill(page, 'dep-storage-host', '10.0.0.10');
     await fill(page, 'dep-storage-port', '5432');
     await fill(page, 'dep-storage-database', 'postgres');
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await waitForStep(page, 2);
     await fill(page, 'dep-storage-user', 'postgres.acme');
     await fill(page, 'dep-storage-password', 'typed-once');
@@ -345,7 +345,7 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
 
     // Step 3 with a failing check: every row shown, and no way forward.
     table[STORAGE + '/check'] = checks('code', 'no_migrations', { detail: 'migrations/postgres' });
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await waitForStep(page, 3);
     await page.waitForFunction(() => document.querySelectorAll('.dep-step-body .dep-row').length === 10, { timeout: 5000 });
     const blocked = await page.evaluate(() => ({
@@ -353,15 +353,15 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
       failed: [...document.querySelectorAll('.dep-step-body .dep-row.dep-blocked .dep-row-label')].map((n) => n.textContent.trim()),
       why: document.querySelector('.dep-step-body .dep-row.dep-blocked .dep-row-detail').textContent,
       notAsked: document.querySelectorAll('.dep-step-body .dep-row.dep-todo').length,
-      next: [...document.querySelectorAll('.dep-step-foot button')].find((b) => b.textContent.trim() === 'Continue').disabled
+      next: [...document.querySelectorAll('.dep-step-foot button')].find((b) => b.textContent.trim() === 'Continuer').disabled
     }));
     assert.deepStrictEqual([blocked.rows, blocked.failed, blocked.notAsked, blocked.next],
-      [10, ["The project's code can use Postgres"], 1, true]);
-    assert.match(blocked.why, /no file in migrations\/postgres/);
+      [10, ['Le code du projet sait utiliser Postgres'], 1, true]);
+    assert.match(blocked.why, /aucun fichier dans migrations\/postgres/);
     await shot(page, '6-step-checks-refused');
 
     table[STORAGE + '/check'] = checks(null);
-    await clickButton(page, 'Run the checks again');
+    await clickButton(page, 'Relancer les vérifications');
     await page.waitForFunction(() => document.querySelectorAll('.dep-step-body .dep-row.dep-ok').length === 10, { timeout: 5000 });
     await shot(page, '7-step-checks');
 
@@ -372,7 +372,7 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
         { name: 'drafts', rows: 0, state: 'empty', missingColumns: [], copied: 0, replaced: 0 }
       ]
     };
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await waitForStep(page, 4);
     await page.waitForFunction(() => document.querySelectorAll('.dep-data-plan .dep-listrow').length === 2, { timeout: 5000 });
     const plan = await page.evaluate(() => ({
@@ -380,23 +380,23 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
       rls: !!document.querySelector('.dep-data-plan .dep-row.dep-todo'),
       note: document.querySelector('.dep-storage-steps > .dep-note').textContent
     }));
-    assert.deepStrictEqual(plan.lines, ['12 row(s) in the file · Copied in the rehearsal.', '0 row(s) in the file · Empty. Nothing to copy.']);
+    assert.deepStrictEqual(plan.lines, ['12 ligne(s) dans le fichier · Copiée pendant la répétition.', '0 ligne(s) dans le fichier · Vide. Rien à copier.']);
     assert.strictEqual(plan.rls, true, 'a Supabase target is told about row level security');
-    assert.strictEqual(plan.note, 'The copy works.');
+    assert.strictEqual(plan.note, 'La copie fonctionne.');
     await shot(page, '8-step-data');
 
-    await clickButton(page, 'Continue');
+    await clickButton(page, 'Continuer');
     await waitForStep(page, 5);
     await shot(page, '9-step-switch');
 
     // No password, no request: the button does nothing but point at the field.
-    await clickButton(page, 'Switch to the external database');
+    await clickButton(page, 'Basculer vers la base externe');
     assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'dep-storage-admin-password');
 
     table[STORAGE + '/switch'] = { success: false, error: 'password' };
     await fill(page, 'dep-storage-admin-password', 'wrong');
-    await clickButton(page, 'Switch to the external database');
-    await page.waitForFunction(() => /refused that password/.test(document.querySelector('.dep-storage-steps > .dep-note').textContent));
+    await clickButton(page, 'Basculer vers la base externe');
+    await page.waitForFunction(() => /refusé ce mot de passe/.test(document.querySelector('.dep-storage-steps > .dep-note').textContent));
     assert.strictEqual(await page.$eval('#dep-storage-admin-password', (i) => i.value), '', 'a refused password stayed in the field');
 
     table[STORAGE + '/switch'] = {
@@ -407,26 +407,26 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
     };
     table['/api/deploy/projects'] = { success: true, projects: [projectView({ storageMode: 'postgres' })] };
     await fill(page, 'dep-storage-admin-password', 'right');
-    await clickButton(page, 'Switch to the external database');
+    await clickButton(page, 'Basculer vers la base externe');
     await page.waitForFunction(() => {
       const label = document.querySelector('.dep-storage-body > .dep-row .dep-row-label');
-      return label && /now runs on the external database/.test(label.textContent);
+      return label && /tourne maintenant sur la base externe/.test(label.textContent);
     }, { timeout: 5000 });
     const result = await page.evaluate(() => ({
       detail: document.querySelector('.dep-storage-body > .dep-row .dep-row-detail').textContent,
       steps: [...document.querySelectorAll('.dep-storage-body .dep-readiness .dep-row-label')].map((n) => n.textContent.trim())
     }));
     assert.deepStrictEqual(result, {
-      detail: '12 row(s) copied.',
-      steps: ['Checks', 'Rehearsal, with the site running', 'Site stopped', 'Data copied', 'Site started']
+      detail: '12 ligne(s) copiée(s).',
+      steps: ['Vérifications', 'Répétition, site en marche', 'Site arrêté', 'Données copiées', 'Site démarré']
     });
     await shot(page, '10-result');
 
     // Done leads to the landing of a project that is now on its database.
-    await clickButton(page, 'Done');
+    await clickButton(page, 'Terminé');
     await page.waitForFunction(() => {
       const active = document.querySelector('.dep-storage-card.is-active .dep-storage-card-title');
-      return active && active.textContent.trim() === 'External database';
+      return active && active.textContent.trim() === 'Base de données externe';
     }, { timeout: 5000 });
     const live = await page.evaluate(() => ({
       state: document.querySelector('.dep-storage-body > .dep-row .dep-row-detail').textContent,
@@ -434,9 +434,9 @@ test('the whole journey: checks, rehearsal, password, switch, and the form survi
       buttons: [...document.querySelectorAll('.dep-storage-body button')].map((b) => b.textContent.trim())
     }));
     assert.deepStrictEqual(live, {
-      state: '10.0.0.10:5432, database postgres.',
+      state: '10.0.0.10:5432, base postgres.',
       console: 'http://10.0.0.10:8000/',
-      buttons: ['Go back to local files', 'Check and save']
+      buttons: ['Revenir aux fichiers locaux', 'Vérifier et enregistrer']
     });
     await shot(page, '11-live');
   } finally {
@@ -467,11 +467,11 @@ test('the Data tab of a switched project shows the summary and the console, not 
       fileButtons: [...document.querySelectorAll('#deploy-detail-body button')].length
     }));
     assert.deepStrictEqual(seen, {
-      tab: 'Data',
-      health: 'The database answers',
-      where: '10.0.0.10:5432, database postgres.',
-      tables: ['sites12 row(s)', 'lines340 row(s)'],
-      links: [['Open the database console', 'http://10.0.0.10:8000/'], ['Storage settings', '#project/site-a/storage']],
+      tab: 'Données',
+      health: 'La base répond',
+      where: '10.0.0.10:5432, base postgres.',
+      tables: ['sites12 ligne(s)', 'lines340 ligne(s)'],
+      links: [['Ouvrir la console de la base', 'http://10.0.0.10:8000/'], ['Réglages de stockage', '#project/site-a/storage']],
       fileButtons: 0
     });
     await shot(page, '12-data-tab');
@@ -486,7 +486,7 @@ test('on a narrow screen the callout goes under its field', async () => {
     await page.setViewport({ width: 700, height: 900 });
     await waitForProjects(page);
     await page.waitForSelector('.dep-storage-card');
-    await clickButton(page, 'Set up an external database');
+    await clickButton(page, 'Configurer une base externe');
     await waitForStep(page, 1);
     const stacked = await page.evaluate(() => [...document.querySelectorAll('.dep-guided')].map((r) => {
       const a = r.querySelector('input, select').getBoundingClientRect();

@@ -2,7 +2,7 @@
  * The Domains tab after Save, and the select chevron.
  *
  * Reported on screen (25/11/2026):
- *   - Save on a host name showed nothing: "Saved." went into a note that the
+ *   - Save on a host name showed nothing: 'Enregistré.' went into a note that the
  *     redraw right after replaced, and the row under it still said "no name
  *     set", so it looked like nothing was stored;
  *   - the hint named one environment variable and nothing else, which left the
@@ -71,10 +71,10 @@ test('Save on a host name says so, and lists what the name still needs', async (
   const state = { project: project() };
   const { page, close } = await openPage(browser, server.url + '/pages/deploy.html#project/site/domains', stubs(state));
   try {
-    await page.waitForSelector('#deploy-view input[aria-label="Host name"]', { timeout: 15000 });
-    await page.type('#deploy-view input[aria-label="Host name"]', 'reports.corp.local');
+    await page.waitForSelector('#deploy-view input[aria-label="Nom d\'hôte"]', { timeout: 15000 });
+    await page.type('#deploy-view input[aria-label="Nom d\'hôte"]', 'reports.corp.local');
     await page.evaluate(function () {
-      var b = Array.prototype.find.call(document.querySelectorAll('#deploy-view .dep-block .dep-btn'), function (x) { return x.textContent === 'Save'; });
+      var b = Array.prototype.find.call(document.querySelectorAll('#deploy-view .dep-block .dep-btn'), function (x) { return x.textContent === 'Enregistrer'; });
       b.click();
     });
     await page.waitForSelector('.aegis-toast', { timeout: 15000 });

@@ -141,14 +141,14 @@ test('the tab strip lists all eight tabs, in order, each linking to its own hash
   const { page, close } = await openPage(browser, detailUrl('project/site-a/deployments'), stubs([PROJECT]));
   try {
     const expected = [
-      ['overview', 'Overview'],
-      ['deployments', 'Deployments'],
-      ['previews', 'Previews'],
+      ['overview', 'Vue d\'ensemble'],
+      ['deployments', 'Déploiements'],
+      ['previews', 'Prévisualisations'],
       ['env', 'Variables'],
-      ['data', 'Data'],
-      ['domains', 'Domains'],
-      ['authentification', 'Authentication'],
-      ['settings', 'Settings']
+      ['data', 'Données'],
+      ['domains', 'Domaines'],
+      ['authentification', 'Authentification'],
+      ['settings', 'Réglages']
     ];
     const tabs = await readTabs(page);
     assert.strictEqual(tabs.length, 8, 'expected exactly eight tabs, got ' + tabs.length);
@@ -172,7 +172,7 @@ test('a preview (parentId set) does not render the Previews or Domains tabs', as
     // Authentication is there: a preview is its own record with its own auth,
     // and a branch under review is exactly what gets put behind a login.
     assert.deepStrictEqual(tabs.map((t) => t.text),
-      ['Overview', 'Deployments', 'Variables', 'Data', 'Authentication', 'Settings']);
+      ['Vue d\'ensemble', 'Déploiements', 'Variables', 'Données', 'Authentification', 'Réglages']);
     tabs.forEach((t) => assert.ok(t.href.startsWith('#project/site-a-preview/'), t.href));
   } finally {
     await close();
@@ -184,14 +184,14 @@ test('a preview (parentId set) does not render the Previews or Domains tabs', as
 // entry's `render` field got swapped for another tab's, this is what would
 // show it: the hash for one tab would render another tab's first heading.
 const PANEL_HEADING = {
-  overview: 'Production deployment',
-  deployments: 'Deployments',
-  previews: 'Preview deployments',
-  env: 'Environment variables',
-  data: 'Data',
-  domains: 'Host name',
-  authentification: 'Authentication',
-  settings: 'Unknown paths'
+  overview: 'Déploiement de production',
+  deployments: 'Déploiements',
+  previews: 'Déploiements de prévisualisation',
+  env: 'Variables d\'environnement',
+  data: 'Données',
+  domains: 'Nom d\'hôte',
+  authentification: 'Authentification',
+  settings: 'Chemins inconnus'
 };
 
 test('each tab id renders its own panel', async () => {
@@ -218,7 +218,7 @@ test('an unknown sub-tab falls back to Overview, with no console or page error',
     const tabs = await readTabs(page);
     const current = tabs.filter((t) => t.current === 'page');
     assert.strictEqual(current.length, 1, 'expected exactly one active tab');
-    assert.strictEqual(current[0].text, 'Overview');
+    assert.strictEqual(current[0].text, 'Vue d\'ensemble');
 
     const heading = await firstHeading(page);
     assert.strictEqual(heading, PANEL_HEADING.overview);
@@ -244,12 +244,12 @@ test('metaRow builds a key/value row, skips a falsy value entirely, and passes t
       });
     });
 
-    const repoRow = settingsRows.find((r) => r.key === 'Repository');
+    const repoRow = settingsRows.find((r) => r.key === 'Dépôt');
     assert.ok(repoRow, 'no Repository row rendered in settings');
     assert.strictEqual(repoRow.className, 'dep-meta-row');
     assert.strictEqual(repoRow.value, PROJECT.repoFullName);
 
-    assert.ok(!settingsRows.some((r) => r.key === 'Subfolder'),
+    assert.ok(!settingsRows.some((r) => r.key === 'Sous-dossier'),
       'project.rootDir is null on the fixture, metaRow should not have rendered a Subfolder row at all');
 
     // The overview tab's Status row passes a pill span (a real node) as the
@@ -264,7 +264,7 @@ test('metaRow builds a key/value row, skips a falsy value entirely, and passes t
       var rows = Array.prototype.slice.call(document.querySelectorAll('#deploy-detail-body .dep-prod-fact'));
       var row = rows.filter(function (r) {
         var key = r.querySelector('.dep-meta-key');
-        return key && key.textContent.trim() === 'Status';
+        return key && key.textContent.trim() === 'État';
       })[0];
       if (!row) return null;
       return {
@@ -314,7 +314,7 @@ test('settings offers the tracked branch as a field, prefilled, with its suggest
     assert.ok(form.listAttr, 'the field is not wired to a datalist');
     assert.strictEqual(form.listAttr, form.listId, 'the list attribute names a datalist that is not in the document');
     assert.ok(form.listIsDatalist, 'the list attribute names an element that is not a datalist');
-    assert.strictEqual(form.button, 'Change and deploy');
+    assert.strictEqual(form.button, 'Changer et déployer');
 
     // It moved out of the read-only block rather than being duplicated into
     // both: a value shown twice, once editable and once not, is the shape that
@@ -323,7 +323,7 @@ test('settings offers the tracked branch as a field, prefilled, with its suggest
       return Array.prototype.slice.call(document.querySelectorAll('#deploy-detail-body .dep-meta-row .dep-meta-key'))
         .map(function (k) { return k.textContent.trim(); });
     });
-    assert.ok(!keys.includes('Branch'), 'the branch is still a read-only row as well as a field');
+    assert.ok(!keys.includes('Branche'), 'the branch is still a read-only row as well as a field');
   } finally {
     await close();
   }
@@ -396,7 +396,7 @@ test('a branch list Aegis cannot read says why and points at the GitHub connecti
       return { text: n.textContent, href: n.querySelector('a').getAttribute('href') };
     }, BRANCH_HINT);
 
-    assert.match(out.text, /cannot see that repository/,
+    assert.match(out.text, /ne voit pas ce dépôt/,
       'the refusal is not said in the words the rest of the page uses for it');
     assert.strictEqual(out.href, '#github',
       'the message leads nowhere, so the operator has nothing to act on');
@@ -420,7 +420,7 @@ test('a preview gets the sentence and no branch field: its branch is what it is'
       };
     });
     assert.strictEqual(seen.form, false, 'a preview was offered a branch field');
-    assert.ok(seen.text.indexOf('A preview is its branch') !== -1,
+    assert.ok(seen.text.indexOf('Une prévisualisation, c\'est sa branche') !== -1,
       'a preview was given no reason why it has no branch field');
   } finally {
     await close();
@@ -640,7 +640,7 @@ test('a project that runs no process is told why its data folder is empty', asyn
     const text = await page.evaluate(function () {
       return document.querySelector('#deploy-detail-body .dep-empty').textContent;
     });
-    assert.ok(text.indexOf('runs no process') !== -1,
+    assert.ok(text.indexOf('ne fait tourner aucun processus') !== -1,
       'a static project was not told why nothing can write there: ' + text);
   } finally {
     await close();
@@ -691,7 +691,7 @@ test('the data tab walks files to tables to rows, and renders each kind of cell'
       return Array.prototype.slice.call(document.querySelectorAll('#deploy-detail-body .dep-data-crumb'))
         .map(function (c) { return c.textContent; });
     });
-    assert.deepStrictEqual(crumbs, ['Files'], 'no way back up from the tables of one file');
+    assert.deepStrictEqual(crumbs, ['Fichiers'], 'no way back up from the tables of one file');
 
     // Level 3: the grid.
     await page.evaluate(function () {
@@ -724,7 +724,7 @@ test('the data tab walks files to tables to rows, and renders each kind of cell'
     });
 
     assert.deepStrictEqual(grid.heads, ['id', 'client', 'note', 'photo']);
-    assert.deepStrictEqual(grid.crumbs, ['Files', 'app.db'],
+    assert.deepStrictEqual(grid.crumbs, ['Fichiers', 'app.db'],
       'the trail back through the two levels above is not there');
 
     // A blob shows its size, never its bytes.
@@ -741,7 +741,7 @@ test('the data tab walks files to tables to rows, and renders each kind of cell'
     assert.strictEqual(grid.cells[1][2].kind, 'dep-data-null');
     assert.strictEqual(grid.cells[1][2].text, 'null');
 
-    assert.ok(grid.pager.indexOf('2 rows') !== -1, grid.pager);
+    assert.ok(grid.pager.indexOf('2 lignes') !== -1, grid.pager);
   } finally {
     await close();
   }
@@ -807,7 +807,7 @@ test('saving sends only the fields that changed, and says so', async () => {
     await page.type('#deploy-settings-build', 'npm run compile');
     await page.click('#deploy-settings-save');
 
-    // Past the "Saving." the click puts there, to whatever the answer left.
+    // Past the 'Enregistrement en cours.' the click puts there, to whatever the answer left.
     await page.waitForFunction(function () {
       var n = document.querySelector('#deploy-settings-note');
       return !!n && !n.hidden && n.textContent.trim().length > 0 &&
@@ -819,7 +819,7 @@ test('saving sends only the fields that changed, and says so', async () => {
       'a field nobody touched was sent, so a form left open overwrites what a branch declared');
 
     const note = await page.$eval('#deploy-settings-note', (n) => n.textContent);
-    assert.match(note, /deployment/i, 'the note does not say when the change takes effect');
+    assert.match(note, /déploiement/i, 'the note does not say when the change takes effect');
   } finally {
     await close();
   }
@@ -884,7 +884,7 @@ test('declining the confirmation opens nothing and sends nothing more', async ()
     await openEgress(page, [{ status: 409, body: { success: false, error: 'egress_not_approved' } }]);
     await page.waitForFunction(function () {
       var n = document.querySelector('#deploy-detail-body .dep-egress .dep-note');
-      return n && !n.hidden && /Nothing was opened/.test(n.textContent);
+      return n && !n.hidden && /Rien n'a été ouvert/.test(n.textContent);
     }, { timeout: 5000 });
     assert.strictEqual(await page.evaluate(function () { return window.__egress.length; }), 1);
   } finally {
