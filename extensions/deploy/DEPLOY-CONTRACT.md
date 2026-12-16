@@ -1777,8 +1777,9 @@ the shape of the thing: an install has projects and a few install-wide concerns,
 a project has an overview somebody opens twenty times a day and settings they
 touch once.
 
-The rail: Projects, Deployments, Environment variables, Domains, Usage, GitHub
-integration, Authentication, Refusal states. The three in the middle are
+The rail: Projects, Deployments, Environment variables, Domains, Usage,
+Performance, GitHub integration, Authentication, Refusal states. Performance is
+described in "Is the site still used". The three after Deployments are
 install-wide views of per-project state and not a second store: the variables
 pane draws the same panel the project page does, the domains pane lists where
 every site answers by port and by name, and the usage pane counts what runs out
@@ -1803,6 +1804,77 @@ deployment. Emptying the start command turns a process back into a static site,
 and filling one needs the host to allow processes -- the same refusal creation
 gives. Two things are still not fields: the repository, which is what the
 project is, and a preview's build, which is its parent's.
+
+## Is the site still used
+
+A published site that nobody opens, or that people leave at once, holds a port,
+a process and disk for nothing. Deploy measures, for every published project
+that is not a preview, what tells a used site from dead weight. It measures it
+where every request already passes, in the site listener, so a site changes
+nothing and no script is added to its pages.
+
+**What is counted.** A page view is a `GET` answered `200` with HTML. A
+visit is a run of page views from one visitor with no gap of
+30 minutes or more. A bounce is a visit of one page view. A visitor is a salted
+hash of the address and the user agent: the salt is random, kept in
+`<deploy>/stats-salt.json`, changes every 35 days and the previous one is kept 28
+days, so a returning visitor is recognised across the change and nobody can be
+followed beyond it. The address and the user agent are never written. A user
+agent that names a robot (`bot`, `crawl`, `spider`, `curl`, `wget`,
+`headless`, ...) or is empty is not counted.
+
+**Finished journeys.** In the project settings, the client declares the step that
+ends a journey: a method (`GET` or `POST`) and a path, `/done` for example. A
+trailing `*` matches every path starting with what precedes it. A `GET` counts
+when it answers under 300, a `POST` under 400. A visit that reaches the step is a
+finished journey. With no step declared, the figure is not shown.
+
+**Is it up.** Every minute Deploy asks the site for `/` itself, on its own port,
+and records whether it answered under 500 and how fast. That probe carries a
+header with a secret drawn at each boot, so it is never counted as a visit and
+never keeps a sleeping site awake. A protected site answers the probe with its
+sign-in page and counts as up. During a deployment or a drain the probe is
+skipped.
+
+**What the card shows.** The state reads Responding or In error from the last
+probe. Under it: visitors over the last 7 days with an arrow up or down against
+the 7 days before (flat within 5 %), the share of returning visitors, finished
+journeys and availability. A verdict sits beside the date:
+
+| Verdict | When |
+|---|---|
+| New | fewer than 7 days measured; no verdict shown |
+| Unused | no visitor in 30 days, and the last deployment is more than 30 days old |
+| Declining | at least 10 visitors the week before, and fewer than half of that this week |
+| Active | otherwise |
+
+The weekly visitor count is the sum of each day's distinct visitors, so one
+person who comes on three days counts three times.
+
+**The Performance pane** lists every site, Unused first, then Declining, Active,
+New, and sites with no figures last. A row opens that site over 30, 90 or 365
+days: visitors (returning and new), bounce rate, finished journeys,
+availability, response time (p50 and p95 of the probe) and server errors. A day
+with no record is a gap, not a zero. A table under the charts gives every figure
+as text.
+
+**Where it is kept.** One file per day per project in
+`sites/<id>/stats/days/<date>.json`, kept 396 days, and the day's visitor hashes
+in `sites/<id>/stats/visitors/<date>.json`, kept 35 days to tell returning
+visitors from new ones. `GET /api/deploy/projects/:id/stats?days=30|90|365`
+returns the day files only, never the hashes. Removing a project removes them
+with it. Counters live in memory and are written every minute: a backend stop
+loses at most the last minute.
+
+**Limits.** Behind a reverse proxy every visitor arrives from the proxy's
+address, and the visitor count falls to one per user agent: Deploy does not trust
+`X-Forwarded-For`, because any client can write it. The day rolls over at the
+host's local midnight, on the minute tick, so up to a minute of traffic can land
+on the previous day. Memory used by a process site is not measured: its process
+is a sandbox wrapper and reading the child's figure means launching PowerShell
+from the backend.
+
+Setting `AEGIS_DEPLOY_STATS_MS=0` in the backend environment turns all of it off.
 
 ## Not built yet
 
@@ -1842,6 +1914,13 @@ The order the rest arrives in, and what each one costs, is
 | The switch, the way back, the rehearsal | `backend/storageSwitch.js` |
 | The storage routes | `backend/storageRoutes.js` |
 | The storage page, its steps, its sentences | `frontend/src/js/deploy-storage.js`, `deploy-storage-steps.js`, `deploy-storage-text.js` |
+| Visits, bounces, journeys counted per request | `backend/usageStats.js` |
+| Day files on disk, retention | `backend/usageStore.js` |
+| The visitor salt | `backend/usageSalt.js` |
+| The probe | `backend/healthProbe.js` |
+| 7- and 30-day figures, the verdict | `backend/usageSummary.js` |
+| The minute tick that ties them together | `backend/usageService.js` |
+| The Performance pane | `frontend/src/js/deploy-performance.js` |
 
 ## The project's own data
 
