@@ -48,9 +48,9 @@ function freePort() {
     });
 }
 
-function get(port, headers) {
+function get(port, headers, urlPath) {
     return new Promise((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port, path: '/', headers, agent: false }, (res) => {
+        http.get({ host: '127.0.0.1', port, path: urlPath || '/', headers, agent: false }, (res) => {
             res.resume();
             res.on('end', () => resolve(res.statusCode));
         }).on('error', reject);
@@ -146,4 +146,45 @@ test('the next day starts fresh and yesterday\'s visitor returns', async (t) => 
     await usageService.tick(deps, tomorrow);
     const day = usageStore.readDay(tenantPaths, 'zeta', today(tomorrow));
     assert.deepEqual([day.visitors, day.returningVisitors], [1, 1]);
+});
+
+test('an HTML answer to a request that is not a page navigation is not a page view', async (t) => {
+    const { tenantPaths, port } = await site('t7', 'eta');
+    t.after(() => siteServer.stopSiteFor('t7', 'eta'));
+    await usageService.tick(deps);
+    await get(port, Object.assign({}, BROWSER, { accept: 'image/avif,image/*', 'sec-fetch-dest': 'image' }));
+    await usageService.tick(deps);
+    assert.equal(usageStore.readDay(tenantPaths, 'eta', today(Date.now())).pageViews, 0);
+});
+
+test('a project removed while its tick waits on the probe gets no stats folder back', async (t) => {
+    const { tenantPaths } = await site('t8', 'theta');
+    t.after(() => siteServer.stopSiteFor('t8', 'theta'));
+    await usageService.tick(deps);
+    // A listener that answers late, so the tick is still waiting when the
+    // project is removed.
+    const slow = http.createServer((req, res) => setTimeout(() => res.end('ok'), 400));
+    await new Promise((r) => slow.listen(0, '127.0.0.1', r));
+    t.after(() => slow.close());
+    const slowDeps = Object.assign({}, deps, { portOf: () => slow.address().port });
+    const running = usageService.tick(slowDeps);
+    await new Promise((r) => setTimeout(r, 100));
+    previews.remove({ slug: 't8', tenantPaths, projectId: 'theta' });
+    await running;
+    assert.equal(fs.existsSync(usageStore.statsDir(tenantPaths, 'theta')), false);
+    assert.equal(usageService.usageFor('t8', 'theta'), null);
+});
+
+test('the probe secret never reaches the application behind the proxy', async (t) => {
+    let seen = null;
+    const app = http.createServer((req, res) => { seen = req.headers; res.end('ok'); });
+    await new Promise((r) => app.listen(0, '127.0.0.1', r));
+    t.after(() => app.close());
+    const front = http.createServer((req, res) =>
+        siteServer.proxyTo(req, res, app.address().port, { slug: 't9', project: { id: 'iota' } }));
+    await new Promise((r) => front.listen(0, '127.0.0.1', r));
+    t.after(() => front.close());
+    await get(front.address().port, { [PROBE_HEADER]: usageService.probeSecret() });
+    assert.ok(seen, 'the request reached the application');
+    assert.equal(seen[PROBE_HEADER], undefined);
 });

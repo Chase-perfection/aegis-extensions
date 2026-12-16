@@ -43,7 +43,7 @@ function probeSecret() {
     return SECRET;
 }
 
-function observe(ctx, req, res) {
+function observe(ctx, req, res, navigation) {
     const e = entries.get(keyOf(ctx.slug, ctx.project.id));
     if (!e) return;
     // Headers handed straight to `writeHead`, which is how siteServer answers,
@@ -63,7 +63,7 @@ function observe(ctx, req, res) {
             const ua = req.headers['user-agent'];
             const bot = stats.isBot(ua);
             const type = contentType || res.getHeader('content-type');
-            const page = !bot && stats.isPageView(req.method, res.statusCode, type);
+            const page = !bot && stats.isPageView(req.method, res.statusCode, type, navigation);
             const goalHit = !bot && stats.matchesGoal(e.goal, req.method, req.url, res.statusCode);
             let id = null;
             let oldId = null;
@@ -115,6 +115,9 @@ async function tickProject(deps, slug, tenantPaths, p, now, today) {
 
     if (p.port && !deps.isBusy(slug, p.id)) {
         const r = await probe({ port: deps.portOf(p), secure: !!deps.securePort(p), secret: SECRET });
+        // Removed while the probe was out: writing now would make its stats
+        // folder again, and a project recreated under the id would inherit it.
+        if (entries.get(key) !== e) return;
         stats.recordProbe(e.state, r);
         health.set(key, { ok: r.ok, at: now, ms: r.ms });
     }

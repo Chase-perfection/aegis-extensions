@@ -12,6 +12,8 @@
 'use strict';
 
 const VISIT_GAP_MS = 30 * 60 * 1000;
+// Distinct visitors tracked per project and day; see recordRequest.
+const MAX_TRACKED = 50000;
 const LATENCY_EDGES = [50, 100, 200, 500, 1000, 2000, 5000];
 
 const BOT_RE = /bot|crawl|spider|slurp|curl|wget|python-requests|headless|monitor/i;
@@ -35,8 +37,13 @@ function isBot(ua) {
     return !ua || BOT_RE.test(ua);
 }
 
-function isPageView(method, status, contentType) {
-    return method === 'GET' && status === 200 && /^text\/html\b/i.test(contentType || '');
+/**
+ * `navigation` is whether the browser asked for a page (siteServer's
+ * `wantsPage`): a single-page fallback answers /favicon.ico or a missing script
+ * with index.html, 200 and HTML, and that is not somebody reading a page.
+ */
+function isPageView(method, status, contentType, navigation) {
+    return navigation === true && method === 'GET' && status === 200 && /^text\/html\b/i.test(contentType || '');
 }
 
 function matchesGoal(goal, method, url, status) {
@@ -52,6 +59,13 @@ function recordRequest(state, { visitorId, oldVisitorId, page, goalHit, status, 
     const day = state.day;
     if (status >= 500) day.errors5xx++;
     if (!page && !goalHit) return;
+    // A flood of invented user agents must not grow memory and the minute's
+    // visitors file without bound: past the cap the page still counts, the
+    // visitor is not tracked.
+    if (!state.today.has(visitorId) && state.today.size >= MAX_TRACKED) {
+        if (page) day.pageViews++;
+        return;
+    }
     if (page) {
         day.pageViews++;
         if (!state.today.has(visitorId)) {
@@ -107,6 +121,6 @@ function closeIdle(state, now) {
 }
 
 module.exports = {
-    VISIT_GAP_MS, LATENCY_EDGES,
+    VISIT_GAP_MS, LATENCY_EDGES, MAX_TRACKED,
     emptyDay, newState, isBot, isPageView, matchesGoal, recordRequest, recordProbe, closeIdle
 };

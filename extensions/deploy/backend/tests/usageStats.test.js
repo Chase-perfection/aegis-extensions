@@ -7,18 +7,33 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-    isPageView, isBot, matchesGoal, newState, recordRequest, recordProbe, closeIdle, VISIT_GAP_MS
+    isPageView, isBot, matchesGoal, newState, recordRequest, recordProbe, closeIdle, VISIT_GAP_MS, MAX_TRACKED
 } = require('../usageStats');
 
 const page = (visitorId, now, extra) =>
     Object.assign({ visitorId, page: true, goalHit: false, status: 200, now }, extra);
 
 test('assets are not page views', () => {
-    assert.equal(isPageView('GET', 200, 'text/html; charset=utf-8'), true);
-    assert.equal(isPageView('GET', 200, 'text/css'), false);
-    assert.equal(isPageView('GET', 304, 'text/html'), false);
-    assert.equal(isPageView('POST', 200, 'text/html'), false);
-    assert.equal(isPageView('GET', 200, undefined), false);
+    assert.equal(isPageView('GET', 200, 'text/html; charset=utf-8', true), true);
+    assert.equal(isPageView('GET', 200, 'text/css', true), false);
+    assert.equal(isPageView('GET', 304, 'text/html', true), false);
+    assert.equal(isPageView('POST', 200, 'text/html', true), false);
+    assert.equal(isPageView('GET', 200, undefined, true), false);
+});
+
+test('HTML the browser did not ask for as a page is not a page view', () => {
+    // A single-page fallback answers /favicon.ico or a missing script with
+    // index.html: 200 and text/html, but the browser asked for an image.
+    assert.equal(isPageView('GET', 200, 'text/html', false), false);
+});
+
+test('past MAX_TRACKED visitors a day, page views still count but no fingerprint is kept', () => {
+    const state = newState('2026-12-15');
+    for (let i = 0; i < MAX_TRACKED; i++) state.today.add('v' + i);
+    recordRequest(state, page('flood', 1000));
+    assert.equal(state.today.has('flood'), false);
+    assert.equal(state.open.has('flood'), false);
+    assert.equal(state.day.pageViews, 1);
 });
 
 test('bots', () => {
