@@ -133,6 +133,17 @@ test('the App name fits the 34 characters GitHub allows and keeps the tag', () =
   assert.ok(!/--/.test(appNameFor('abcdefghijk-mnop', '3f9a1c')));
 });
 
+// Each user registers their own App, so two users of one tenant on one install
+// need two names. The user suffix is never the part that gets cut.
+test('the App name carries the user and still fits 34 characters', () => {
+  assert.strictEqual(appNameFor('acme', 'k3f9', '12'), 'Aegis Deploy (acme-k3f9-u12)');
+  assert.notStrictEqual(appNameFor('acme', 'k3f9', '12'), appNameFor('acme', 'k3f9', '13'));
+  const name = appNameFor('a-very-long-tenant-slug-that-goes-on-and-on-and', 'k3f9', '123456');
+  assert.ok(name.length <= 34, name);
+  assert.ok(name.endsWith('-u123456)'), name);
+  assert.strictEqual(appNameFor('acme', 'k3f9'), 'Aegis Deploy (acme-k3f9)');
+});
+
 test('appSettingsUrl opens the existing App under the account that owns it', () => {
   assert.strictEqual(appSettingsUrl('', 'aegis-deploy-acme'),
     'https://github.com/settings/apps/aegis-deploy-acme');
@@ -227,4 +238,38 @@ test('listBranches pages on and stops at the cap rather than looping', async () 
 
     assert.equal(seen.length, 5);
     assert.equal(result.length, 500);
+});
+
+/* ------------------------------------------------------------------ */
+/* Installation tokens are cached per App, never per installation id. */
+
+const { installationToken, forgetInstallationToken } = require('../github');
+
+test('a token another App minted for an installation is never handed to a second App', async () => {
+    const key = privateKey.export({ type: 'pkcs1', format: 'pem' });
+    const appA = { appId: 1001, privateKey: key };
+    const appB = { appId: 2002, privateKey: key };
+    const expires = new Date(Date.now() + 3600 * 1000).toISOString();
+
+    const first = await withFetch([{ token: 'token-of-a', expires_at: expires }],
+        () => installationToken(appA, 777));
+    assert.strictEqual(first.result, 'token-of-a');
+
+    // B asks for the same installation id: the cache must not answer, GitHub
+    // must be asked with B's own JWT, and B gets only what B's App was given.
+    const second = await withFetch([{ token: 'token-of-b', expires_at: expires }],
+        () => installationToken(appB, '777'));
+    assert.strictEqual(second.seen.length, 1, 'B mints through GitHub instead of reading the cache');
+    assert.strictEqual(second.result, 'token-of-b');
+
+    // A still reads its own cached token, with no call.
+    const again = await withFetch([], () => installationToken(appA, 777));
+    assert.strictEqual(again.seen.length, 0);
+    assert.strictEqual(again.result, 'token-of-a');
+
+    forgetInstallationToken(777);
+    const afterForget = await withFetch([{ token: 'token-of-a-2', expires_at: expires }],
+        () => installationToken(appA, 777));
+    assert.strictEqual(afterForget.seen.length, 1, 'forgetting without an App drops every App\'s token for it');
+    forgetInstallationToken(777);
 });

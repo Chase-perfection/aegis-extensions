@@ -209,7 +209,7 @@ const DEPLOY_ERROR_TEXT = {
     bad_repo: 'Choisissez un dépôt dans la liste.',
     bad_branch: 'Aegis ne passera pas ce nom de branche à git.',
     bad_installation: 'Choisissez d\'abord un compte ci-dessus.',
-    github_not_connected: 'Aucune App GitHub n\'est connectée sur ce serveur.',
+    github_not_connected: 'Connectez d\'abord votre GitHub.',
     deploy_failed: 'Le clonage a échoué. Vérifiez que la branche existe et que ce serveur joint github.com.',
     build_failed: 'La commande de build a échoué. Ce qu’elle a affiché figure dans la console ci-dessus.',
     build_account_unconfigured: 'Les comptes de build manquent sur ce serveur. Un administrateur ouvre Extensions, clique sur « Terminer l’installation sur cet hôte » dans la carte Deploy pour les créer, puis redémarre le service Aegis.',
@@ -629,6 +629,47 @@ test('with no App registered the block stays away and connecting is offered inst
         assert.strictEqual(
             await page.$eval('#deploy-registered', (b) => b.hidden), true,
             'a tenant with no App is told about one it does not have');
+    } finally {
+        await close();
+    }
+});
+
+// The tenant-level App from before per-user connections is never offered for a
+// new project. A user with none of their own is told it still serves the
+// existing projects, and how its owner takes it back.
+test('a user without an App is told about the legacy one, with the way to adopt it', async () => {
+    const stubs = Object.assign(baseStubs([]), {
+        'deploy/status': Object.assign({}, STATUS_OK, {
+            github: { connected: false },
+            legacyGitHub: { appId: '900', slug: 'earlier-app' }
+        })
+    });
+    const { page, close } = await openPage(browser, `${server.url}/pages/deploy.html#github`, stubs);
+    try {
+        await page.waitForFunction(() => {
+            const n = document.getElementById('deploy-legacy-note');
+            return !!n && !n.hidden;
+        }, { timeout: 5000 });
+        const href = await page.$eval('#deploy-legacy-note a', (a) => a.getAttribute('href'));
+        assert.strictEqual(href, '#deploy-manual');
+    } finally {
+        await close();
+    }
+});
+
+test('the legacy note stays away once the user has an App of their own', async () => {
+    const stubs = Object.assign(baseStubs([]), {
+        'deploy/status': Object.assign({}, STATUS_OK, {
+            legacyGitHub: { appId: '900', slug: 'earlier-app' }
+        })
+    });
+    const { page, close } = await openPage(browser, `${server.url}/pages/deploy.html#github`, stubs);
+    try {
+        await page.waitForFunction(() => {
+            const b = document.getElementById('deploy-registered');
+            return !!b && !b.hidden;
+        }, { timeout: 5000 });
+        assert.strictEqual(await page.$eval('#deploy-legacy-note', (n) => n.hidden), true);
     } finally {
         await close();
     }

@@ -87,7 +87,7 @@ function request(slug) {
         params: {},
         tenant: { slug: s },
         tenantPaths: pathsFor(s),
-        user: { email: 'ops@acme.test', role: 'admin' },
+        user: { id: 12, email: 'ops@acme.test', role: 'admin' },
         hostname: 'aegis.test',
         protocol: 'http',
         get: () => 'aegis.test'
@@ -96,7 +96,7 @@ function request(slug) {
 
 /** A registration with the shape saveGitHubApp stores, key included. */
 function registerApp(slug, appId) {
-    machineStore.saveGitHubApp(slug, {
+    machineStore.saveUserGitHubApp(slug, '12', {
         appId,
         slug: `aegis-deploy-${slug}`,
         clientId: 'Iv1.test',
@@ -113,7 +113,7 @@ test('the route is mounted, which is the whole gap it fills', () => {
 
 test('forgetting a registration lets the next one be registered', async () => {
     registerApp(SLUG, '111');
-    assert.ok(machineStore.getGitHubApp(SLUG), 'the fixture did not register anything');
+    assert.ok(machineStore.getUserGitHubApp(SLUG, '12'), 'the fixture did not register anything');
 
     // The refusal that used to be the dead end.
     const before = await call('POST /api/deploy/github/app/manual', request());
@@ -123,7 +123,7 @@ test('forgetting a registration lets the next one be registered', async () => {
     const gone = await call('DELETE /api/deploy/github/app', request());
     assert.strictEqual(gone.status, 200);
     assert.strictEqual(gone.body.forgotten, true);
-    assert.strictEqual(machineStore.getGitHubApp(SLUG), null, 'the key Aegis held is still on disk');
+    assert.strictEqual(machineStore.getUserGitHubApp(SLUG, '12'), null, 'the key Aegis held is still on disk');
 
     // Same call, no longer refused for that reason. It fails on the missing
     // credentials in the body instead, which is the next step, not the wall.
@@ -146,7 +146,7 @@ test('the answer says how many projects stop deploying, so the click is informed
 });
 
 test('forgetting nothing is not an error, so a double click is harmless', async () => {
-    machineStore.clearGitHubApp(SLUG);
+    machineStore.clearUserGitHubApp(SLUG, '12');
     const res = await call('DELETE /api/deploy/github/app', request());
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.forgotten, false);
@@ -158,8 +158,8 @@ test('one tenant forgetting its App leaves another tenant registered', async () 
 
     await call('DELETE /api/deploy/github/app', request(SLUG));
 
-    assert.strictEqual(machineStore.getGitHubApp(SLUG), null);
-    const other = machineStore.getGitHubApp('beta');
+    assert.strictEqual(machineStore.getUserGitHubApp(SLUG, '12'), null);
+    const other = machineStore.getUserGitHubApp('beta', '12');
     assert.ok(other, "another tenant's registration was taken with it");
     assert.strictEqual(other.appId, '222');
 });
@@ -168,14 +168,14 @@ test('one tenant forgetting its App leaves another tenant registered', async () 
 // the tenant has to find that App, and a private App's page never names its
 // owner, so what was recorded at registration is the only way to point there.
 test('a forgotten App can still be found, under the account that owns it', async () => {
-    machineStore.saveGitHubApp(SLUG, {
+    machineStore.saveUserGitHubApp(SLUG, '12', {
         appId: '333', slug: 'aegis-deploy-acme-3f9a1c', privateKey: 'placeholder-not-a-key',
         htmlUrl: 'https://github.com/apps/aegis-deploy-acme-3f9a1c',
         owner: { login: 'acme-corp', org: true }
     });
     await call('DELETE /api/deploy/github/app', request());
 
-    const kept = machineStore.forgottenGitHubApp(SLUG);
+    const kept = machineStore.forgottenUserGitHubApp(SLUG, '12');
     assert.strictEqual(kept.slug, 'aegis-deploy-acme-3f9a1c');
     assert.ok(!('privateKeyEnc' in kept), 'a forgotten registration kept its key');
 
@@ -189,11 +189,11 @@ test('a forgotten App can still be found, under the account that owns it', async
 
     // Registering again clears it, so a stale pointer never outlives its App.
     registerApp(SLUG, '444');
-    assert.strictEqual(machineStore.forgottenGitHubApp(SLUG), null);
+    assert.strictEqual(machineStore.forgottenUserGitHubApp(SLUG, '12'), null);
 });
 
 test('with nothing recorded, the name looked for carries this install tag', async () => {
     const res = await call('GET /api/deploy/github/app/existing', request('fresh'));
-    assert.strictEqual(res.body.slug, `aegis-deploy-fresh-${machineStore.installTag()}`);
+    assert.strictEqual(res.body.slug, `aegis-deploy-fresh-${machineStore.installTag()}-u12`);
     assert.match(machineStore.installTag(), /^[0-9a-f]{6}$/);
 });

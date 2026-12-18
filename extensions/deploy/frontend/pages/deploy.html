@@ -442,14 +442,16 @@
                                  a setting to correct: it is a different App. Without this
                                  block both registration routes refuse for ever. -->
                             <div id="deploy-registered" class="dep-card-block" hidden>
-                                <h2 data-i18n="deploy_registered_title">The App this tenant uses</h2>
+                                <h2 data-i18n="deploy_mine_title">Your GitHub connection</h2>
                                 <p id="deploy-registered-which" class="dep-body"></p>
-                                <p class="dep-body" data-i18n="deploy_registered_body">An App belongs to the account
-                                    that created it, and while it is private it installs only there. To read
-                                    repositories owned by another account, either make this App public in its GitHub
-                                    settings, or forget it here and register one under that account.</p>
+                                <p class="dep-body" data-i18n="deploy_mine_body">This App is yours: only you can list
+                                    and deploy the repositories it reads, and each administrator connects their own.
+                                    It belongs to the account that created it, and while it is private it installs only
+                                    there. To read repositories owned by another account, forget it here and register
+                                    one under that account. Only your App is forgotten: projects other people created
+                                    keep deploying with theirs.</p>
                                 <button type="button" id="deploy-registered-forget" class="dep-btn dep-btn-ghost"
-                                    data-i18n="deploy_registered_forget">Forget this App</button>
+                                    data-i18n="deploy_mine_forget">Forget my App</button>
                                 <p id="deploy-registered-note" class="dep-note" hidden></p>
                             </div>
 
@@ -459,11 +461,14 @@
                                  the work invisibly. -->
                             <div id="deploy-connect" class="dep-card-block" hidden>
                                 <h2 data-i18n="deploy_connect_title">Connect GitHub</h2>
-                                <p class="dep-body" data-i18n="deploy_connect_body">Aegis registers a GitHub App of its
-                                    own, for this tenant alone. You confirm it on GitHub, you choose which
+                                <p class="dep-body" data-i18n="deploy_mine_connect_body">Aegis registers a GitHub App
+                                    of its own, for you alone. You confirm it on GitHub, you choose which
                                     repositories it may read, and no personal access token is ever stored here. The App
-                                    and its key belong to this tenant: another tenant on this server cannot use
-                                    them and cannot see your repositories.</p>
+                                    and its key are yours: no other administrator, and no other tenant on this server,
+                                    can use them or see your repositories.</p>
+                                <!-- Filled by paintLegacy when an App registered before
+                                     connections were per user still serves projects here. -->
+                                <p id="deploy-legacy-note" class="dep-note" hidden></p>
                                 <p class="dep-steps-title" data-i18n="deploy_connect_steps_title">What the button
                                     does</p>
                                 <ol class="dep-manual-steps">

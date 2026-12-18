@@ -439,10 +439,7 @@ function appKey(slug) {
  * already treats null as "GitHub is not connected", which is the truthful
  * answer for a slug that cannot own a registration.
  */
-function getGitHubApp(slug) {
-    const key = appKey(slug);
-    if (!key) return null;
-    const raw = (readRaw().githubApps || {})[key];
+function openApp(raw) {
     if (!raw || !raw.appId) return null;
     return {
         appId: raw.appId,
@@ -454,6 +451,27 @@ function getGitHubApp(slug) {
         privateKey: raw.privateKeyEnc ? decrypt(raw.privateKeyEnc) : null,
         webhookSecret: raw.webhookSecretEnc ? decrypt(raw.webhookSecretEnc) : null
     };
+}
+
+/** The sealed record as stored, from the payload of a manifest exchange or a manual entry. */
+function sealApp({ appId, slug, clientId, clientSecret, privateKey, webhookSecret, htmlUrl, owner }) {
+    return {
+        appId,
+        slug: slug || null,
+        clientId: clientId || null,
+        htmlUrl: htmlUrl || null,
+        owner: owner || null,
+        registeredAt: Date.now(),
+        clientSecretEnc: clientSecret ? encrypt(clientSecret) : null,
+        privateKeyEnc: privateKey ? encrypt(privateKey) : null,
+        webhookSecretEnc: webhookSecret ? encrypt(webhookSecret) : null
+    };
+}
+
+function getGitHubApp(slug) {
+    const key = appKey(slug);
+    if (!key) return null;
+    return openApp((readRaw().githubApps || {})[key]);
 }
 
 /**
@@ -475,19 +493,127 @@ function saveGitHubApp(tenantSlug, { appId, slug, clientId, clientSecret, privat
     const all = readRaw();
     if (!all.githubApps) all.githubApps = {};
     if (all.forgottenGitHubApps) delete all.forgottenGitHubApps[key];
-    all.githubApps[key] = {
-        appId,
-        slug: slug || null,
-        clientId: clientId || null,
-        htmlUrl: htmlUrl || null,
-        owner: owner || null,
-        registeredAt: Date.now(),
-        clientSecretEnc: clientSecret ? encrypt(clientSecret) : null,
-        privateKeyEnc: privateKey ? encrypt(privateKey) : null,
-        webhookSecretEnc: webhookSecret ? encrypt(webhookSecret) : null
-    };
+    all.githubApps[key] = sealApp({ appId, slug, clientId, clientSecret, privateKey, webhookSecret, htmlUrl, owner });
     writeRaw(all);
     return getGitHubApp(key);
+}
+
+/**
+ * A user id, validated before it keys anything, for the same reason `appKey`
+ * validates slugs: an id taken from a session is still a JSON key, and
+ * `__proto__` must never become one.
+ */
+const USER_ID_RE = /^[0-9]{1,20}$/;
+
+function userKey(userId) {
+    const s = String(userId == null ? '' : userId);
+    return USER_ID_RE.test(s) ? s : null;
+}
+
+/**
+ * The App one user of a tenant registered, secrets decrypted, or null.
+ *
+ * Per (tenant, user) because a manifest-created App is private to the GitHub
+ * account that created it: it can only be installed there. Sharing one App
+ * across a tenant therefore meant every admin read the first admin's
+ * repositories. A key that can only mint tokens for this user's installations
+ * makes the isolation structural instead of a filter somebody can forget.
+ */
+function getUserGitHubApp(tenantSlug, userId) {
+    const key = appKey(tenantSlug);
+    const uid = userKey(userId);
+    if (!key || !uid) return null;
+    const app = openApp(((readRaw().githubUserApps || {})[key] || {})[uid]);
+    return app ? { ...app, userId: uid } : null;
+}
+
+function saveUserGitHubApp(tenantSlug, userId, payload) {
+    const key = appKey(tenantSlug);
+    const uid = userKey(userId);
+    if (!key || !uid) {
+        throw new Error(`refusing to store a GitHub App under ${JSON.stringify(String(tenantSlug))}/${JSON.stringify(String(userId))}`);
+    }
+    const all = readRaw();
+    if (!all.githubUserApps) all.githubUserApps = {};
+    if (!all.githubUserApps[key]) all.githubUserApps[key] = {};
+    if (all.forgottenUserGitHubApps && all.forgottenUserGitHubApps[key]) delete all.forgottenUserGitHubApps[key][uid];
+    all.githubUserApps[key][uid] = sealApp(payload || {});
+    writeRaw(all);
+    return getUserGitHubApp(key, uid);
+}
+
+/** Forgets one user's registration, keeping where it lives (see `clearGitHubApp`). */
+function clearUserGitHubApp(tenantSlug, userId) {
+    const key = appKey(tenantSlug);
+    const uid = userKey(userId);
+    if (!key || !uid) return false;
+    const all = readRaw();
+    const raw = ((all.githubUserApps || {})[key] || {})[uid];
+    if (!raw) return false;
+    if (!all.forgottenUserGitHubApps) all.forgottenUserGitHubApps = {};
+    if (!all.forgottenUserGitHubApps[key]) all.forgottenUserGitHubApps[key] = {};
+    all.forgottenUserGitHubApps[key][uid] = {
+        appId: raw.appId, slug: raw.slug || null, htmlUrl: raw.htmlUrl || null, owner: raw.owner || null, forgottenAt: Date.now()
+    };
+    delete all.githubUserApps[key][uid];
+    writeRaw(all);
+    return true;
+}
+
+function forgottenUserGitHubApp(tenantSlug, userId) {
+    const key = appKey(tenantSlug);
+    const uid = userKey(userId);
+    if (!key || !uid) return null;
+    return ((readRaw().forgottenUserGitHubApps || {})[key] || {})[uid] || null;
+}
+
+/** Every App of a tenant, users' first and the legacy tenant App last. The webhook tries each. */
+function listTenantGitHubApps(tenantSlug) {
+    const key = appKey(tenantSlug);
+    if (!key) return [];
+    const users = (readRaw().githubUserApps || {})[key] || {};
+    const apps = [];
+    for (const uid of Object.keys(users)) {
+        const app = getUserGitHubApp(key, uid);
+        if (app) apps.push(app);
+    }
+    const legacy = getGitHubApp(key);
+    if (legacy) apps.push(legacy);
+    return apps;
+}
+
+/**
+ * Hands the tenant-level App registered before per-user connections to the
+ * user who proves they own it (the caller verified the key). Moved as
+ * ciphertext, like `migrateLegacyGitHubApp`. False when there is nothing to
+ * move or the user already has an App of their own.
+ */
+function adoptLegacyGitHubApp(tenantSlug, userId) {
+    const key = appKey(tenantSlug);
+    const uid = userKey(userId);
+    if (!key || !uid) return false;
+    const all = readRaw();
+    const legacy = (all.githubApps || {})[key];
+    if (!legacy || !legacy.appId) return false;
+    if (((all.githubUserApps || {})[key] || {})[uid]) return false;
+    if (!all.githubUserApps) all.githubUserApps = {};
+    if (!all.githubUserApps[key]) all.githubUserApps[key] = {};
+    all.githubUserApps[key][uid] = legacy;
+    delete all.githubApps[key];
+    writeRaw(all);
+    return true;
+}
+
+/**
+ * The App that serves one project: its creator's, or the legacy tenant App for
+ * a project created before per-user connections. A project never falls back
+ * from one to the other, so a signed-in user's identity cannot change what a
+ * project clones with.
+ */
+function appForProject(tenantSlug, project) {
+    return project && project.githubUserId
+        ? getUserGitHubApp(tenantSlug, project.githubUserId)
+        : getGitHubApp(tenantSlug);
 }
 
 /**
@@ -569,15 +695,19 @@ function migrateLegacyGitHubApp(slugs) {
  * question that answers is whether *this* tenant may deploy a private
  * repository, not whether somebody on this host once did.
  */
-function publicStatus(slug) {
-    const app = getGitHubApp(slug);
+function publicStatus(slug, userId) {
+    const app = getUserGitHubApp(slug, userId);
+    const legacy = getGitHubApp(slug);
     return {
         enabled: isEnabled(),
         detection: detectionPath(),
         publicBaseUrl: publicBaseUrl(),
         github: app
             ? { connected: true, appId: app.appId, slug: app.slug, htmlUrl: app.htmlUrl, registeredAt: app.registeredAt }
-            : { connected: false }
+            : { connected: false },
+        // The tenant App from before per-user connections: it still serves the
+        // projects made with it, but nobody can use it for a new one.
+        legacyGitHub: legacy ? { appId: legacy.appId, slug: legacy.slug } : null
     };
 }
 
@@ -603,6 +733,8 @@ module.exports = {
     isEnabled, publicBaseUrl, detectionPath,
     siteNetwork, siteNetworkIsPinned, saveSiteNetwork,
     getGitHubApp, saveGitHubApp, clearGitHubApp, forgottenGitHubApp, migrateLegacyGitHubApp, publicStatus,
+    getUserGitHubApp, saveUserGitHubApp, clearUserGitHubApp, forgottenUserGitHubApp,
+    listTenantGitHubApps, adoptLegacyGitHubApp, appForProject,
     installTag,
     saveBuildAccountSecret, getBuildAccountSecret,
     encrypt, decrypt, ensureKeyProtected,

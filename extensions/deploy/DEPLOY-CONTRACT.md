@@ -121,6 +121,18 @@ and `metadata: read`. Aegis resolves which installation can see the repository
 through `GET /repos/{owner}/{repo}/installation`, so nobody has to pick an
 account.
 
+The GitHub App is per user, not per tenant. Each administrator connects their
+own App from the Deploy page, and the repository list, the branch list and a
+pasted URL only ever read through the App of the person signed in: a private
+repository that only another administrator's App can read is refused with
+`repo_not_accessible`, never read through their App or through a shared one. A
+project records the user whose App created it and keeps cloning, polling,
+redeploying and receiving webhooks with that App, so every administrator can
+still manage and redeploy it. A project created before this change has no
+owner and keeps using the tenant-level App registered then; that App is never
+offered for a new project, and its owner takes it over by connecting it by
+hand again (same App id, a new private key).
+
 ## What you give Aegis
 
 | Field | Required | Notes |
@@ -235,6 +247,7 @@ no index in any folder.
 |---|---|---|
 | `bad_repo_url` | Not a github.com repository URL | Paste `https://github.com/owner/repo` |
 | `needs_install` | Aegis cannot see the repository | Install the App on it, or check the URL |
+| `repo_not_accessible` | Your GitHub connection cannot see the repository | Install your App on it, or check the URL |
 | `repo_not_found` | GitHub has no such repository | Check the spelling |
 | `bad_branch` | Branch name Aegis will not pass to git | Avoid a leading dash and `..` |
 | `needs_build` | The branch holds source, not a site | Publish build output, see below |
