@@ -42,6 +42,8 @@ const siteAuth = require('../siteAuth');
 const github = require('../github');
 github.readRepoFile = async () => null;
 github.listRootEntries = async () => [];
+// Creation now checks that a repository no installation covers is public.
+github.publicRepoInfo = async () => ({ defaultBranch: 'main', private: false });
 
 console.log = () => { };
 

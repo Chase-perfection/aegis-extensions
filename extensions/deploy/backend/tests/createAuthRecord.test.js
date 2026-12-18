@@ -40,6 +40,8 @@ siteServer.startSiteFor = () => null;
 
 const github = require('../github');
 github.listRootEntries = async () => [];
+// Creation now checks that a repository no installation covers is public.
+github.publicRepoInfo = async () => ({ defaultBranch: 'main', private: false });
 
 const routes = require('../routes');
 

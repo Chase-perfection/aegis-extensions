@@ -592,14 +592,21 @@ function ghError(res, e, where) {
 }
 
 /**
- * Refuses when this tenant has not registered a GitHub App yet.
+ * The GitHub App the signed-in user registered, or null.
  *
- * Per tenant and not per machine: another tenant's registration on the same
- * host is not this tenant's credential, and reading it here would hand a token
- * for somebody else's private repositories to whoever asked first.
+ * Per user and not per tenant: a manifest-created App is private to the GitHub
+ * account that made it, so a tenant-wide App meant the second admin read the
+ * first admin's repositories. The tenant-level App from before this change is
+ * deliberately not a fallback here: it serves the projects it created, and is
+ * never offered for a new one.
  */
+function userApp(req) {
+    return machineStore.getUserGitHubApp(req.tenant.slug, String(req.user.id));
+}
+
+/** Refuses when the signed-in user has not connected their own GitHub App yet. */
 function withApp(req, res) {
-    const app = machineStore.getGitHubApp(req.tenant.slug);
+    const app = userApp(req);
     if (!app || !app.privateKey) {
         res.status(409).json({ success: false, error: 'github_not_connected' });
         return null;
@@ -756,7 +763,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * operator has to fix on the host.
      */
     router.get('/api/deploy/status', (req, res) => {
-        const status = machineStore.publicStatus(req.tenant.slug);
+        const status = machineStore.publicStatus(req.tenant.slug, String(req.user.id));
         res.json({
             success: true,
             ...status,
@@ -873,7 +880,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * App can never read an organisation's private repositories.
      */
     router.post('/api/deploy/github/app/register-start', requireOptIn, requireRole('admin'), (req, res) => {
-        if (machineStore.getGitHubApp(req.tenant.slug)) {
+        if (userApp(req)) {
             return res.status(409).json({ success: false, error: 'github_already_connected' });
         }
         const state = crypto.randomBytes(24).toString('hex');
@@ -897,7 +904,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // this action with the manifest as a single field.
             action,
             manifest: github.buildManifest({
-                name: github.appNameFor(req.tenant.slug, machineStore.installTag()),
+                name: github.appNameFor(req.tenant.slug, machineStore.installTag(), req.user.id),
                 baseUrl: base,
                 webhookUrl: publicBase ? `${publicBase}/t/${req.tenant.slug}/api/deploy/webhook` : null,
                 redirectUrl: `${base}/api/deploy/github/app/register-callback`
@@ -924,14 +931,14 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * against the wrong account is a 404 that reads as "there is no App".
      */
     router.get('/api/deploy/github/app/existing', requireOptIn, requireRole('admin'), (req, res) => {
-        const known = machineStore.forgottenGitHubApp(req.tenant.slug);
+        const known = machineStore.forgottenUserGitHubApp(req.tenant.slug, String(req.user.id));
         if (known && known.slug && known.owner) {
             const settingsUrl = github.appSettingsUrl(known.owner.org ? known.owner.login : '', known.slug);
             if (settingsUrl) {
                 return res.json({ success: true, name: known.slug, slug: known.slug, settingsUrl, owner: known.owner.login });
             }
         }
-        const name = github.appNameFor(req.tenant.slug, machineStore.installTag());
+        const name = github.appNameFor(req.tenant.slug, machineStore.installTag(), req.user.id);
         const slug = (known && known.slug) || github.appSlugFor(name);
         const settingsUrl = github.appSettingsUrl(req.query.owner || '', slug);
         if (!settingsUrl) {
@@ -956,7 +963,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * mistyped id or half a key pair cannot be saved as a working connection.
      */
     router.post('/api/deploy/github/app/manual', requireOptIn, requireRole('admin'), async (req, res) => {
-        if (machineStore.getGitHubApp(req.tenant.slug)) {
+        if (userApp(req)) {
             return res.status(409).json({ success: false, error: 'github_already_connected' });
         }
         const appId = String((req.body && req.body.appId) || '').trim();
@@ -973,16 +980,38 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         try {
             const app = await github.verifyAppCredentials(appId, privateKey);
-            machineStore.saveGitHubApp(req.tenant.slug, {
+            // The App registered before per-user connections is taken over by
+            // whoever proves they own it: the same App id with a key GitHub
+            // accepted (verified above). A different id leaves it alone.
+            const uid = String(req.user.id);
+            const legacy = machineStore.getGitHubApp(req.tenant.slug);
+            const adopted = !!legacy && String(legacy.appId) === String(app.appId)
+                && machineStore.adoptLegacyGitHubApp(req.tenant.slug, uid);
+            const carried = adopted ? machineStore.getUserGitHubApp(req.tenant.slug, uid) : null;
+            machineStore.saveUserGitHubApp(req.tenant.slug, uid, {
                 appId: app.appId,
                 slug: app.slug,
                 htmlUrl: app.htmlUrl,
                 owner: app.owner,
-                privateKey
-                // No client secret and no webhook secret: manual registration
-                // produces neither, and the webhook route already refuses every
-                // delivery when there is no secret to verify against.
+                privateKey,
+                // A manual registration produces no client secret and no webhook
+                // secret, and the webhook route refuses every delivery when there
+                // is none to verify against. An adopted App keeps the ones it had.
+                clientId: carried ? carried.clientId : undefined,
+                clientSecret: carried ? carried.clientSecret : undefined,
+                webhookSecret: carried ? carried.webhookSecret : undefined
             });
+            if (adopted) {
+                // Every project without an owner was made with the legacy App,
+                // which is now this user's: they keep deploying with it.
+                let stamped = 0;
+                for (const p of projectStore.listProjects(req.tenantPaths)) {
+                    if (p.githubUserId) continue;
+                    projectStore.saveProject(req.tenantPaths, Object.assign({}, p, { githubUserId: uid }));
+                    stamped += 1;
+                }
+                console.log(`[Deploy] ${req.tenant.slug}: legacy GitHub App adopted by ${req.user.email}, ${stamped} project(s) moved to it`);
+            }
             console.log(`[Deploy] ${req.tenant.slug}: GitHub App ${app.slug || app.appId} registered by hand by ${req.user.email}`);
             return res.json({ success: true, github: { connected: true, appId: app.appId, slug: app.slug } });
         } catch (e) {
@@ -1016,7 +1045,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         try {
             const app = await github.exchangeManifestCode(String(req.query.code));
-            machineStore.saveGitHubApp(req.tenant.slug, app);
+            machineStore.saveUserGitHubApp(req.tenant.slug, String(req.user.id), app);
             console.log(`[Deploy] ${req.tenant.slug}: GitHub App ${app.slug} registered by ${req.user.email}`);
             return res.redirect(`${page}?connected=ok`);
         } catch (e) {
@@ -1041,8 +1070,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * operator should know that before they click.
      */
     router.delete('/api/deploy/github/app', requireOptIn, requireRole('admin'), (req, res) => {
-        const had = !!machineStore.getGitHubApp(req.tenant.slug);
-        const forgotten = machineStore.clearGitHubApp(req.tenant.slug);
+        const had = !!userApp(req);
+        const forgotten = machineStore.clearUserGitHubApp(req.tenant.slug, String(req.user.id));
         let projects = 0;
         try {
             projects = projectStore.listProjects(pathsFor(req.tenant.slug)).length;
@@ -1057,7 +1086,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
     // --- Reading what the App can see ------------------------------------
 
-    router.get('/api/deploy/github/installations', requireOptIn, async (req, res) => {
+    // Admin only: these list the repositories of the user's own GitHub App,
+    // which is the user's credential and not a tenant-wide read.
+    router.get('/api/deploy/github/installations', requireOptIn, requireRole('admin'), async (req, res) => {
         const app = withApp(req, res);
         if (!app) return;
         try {
@@ -1065,7 +1096,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         } catch (e) { return ghError(res, e, 'listInstallations'); }
     });
 
-    router.get('/api/deploy/github/repos', requireOptIn, async (req, res) => {
+    router.get('/api/deploy/github/repos', requireOptIn, requireRole('admin'), async (req, res) => {
         const app = withApp(req, res);
         if (!app) return;
         const id = Number(req.query.installation_id);
@@ -1101,11 +1132,17 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return res.status(400).json({ success: false, error: 'bad_repo_url' });
         }
         const repoFullName = parsed.fullName;
-        const app = machineStore.getGitHubApp(req.tenant.slug);
+        // The user's own App, so a foreign installation id fails at the token
+        // mint instead of listing somebody else's branches.
+        const app = userApp(req);
 
         let installationId = null;
         const asked = Number(req.query.installation_id);
         if (Number.isInteger(asked) && asked > 0) {
+            // An installation is only ever read through the App that owns it.
+            if (!(app && app.privateKey)) {
+                return res.status(409).json({ success: false, error: 'github_not_connected' });
+            }
             installationId = asked;
         } else if (app && app.privateKey) {
             try {
@@ -1297,7 +1334,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * docs/superpowers/specs/2026-08-18-deploy-build-sandbox-design.md.
      */
     router.post('/api/deploy/projects', requireOptIn, requireRole('admin'), async (req, res) => {
-        const app = machineStore.getGitHubApp(req.tenant.slug);
+        // The creating user's own App, never the tenant's legacy one and never
+        // another user's: it decides which private repositories can be read.
+        const app = userApp(req);
         const body = req.body || {};
 
         // Recording starts here, before anything has been read out of the body.
@@ -1353,28 +1392,37 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         }
 
         let branch = String(body.branch || '').trim();
-        if (!branch) {
+        // No installation of this user's App covers the repository, so it is read
+        // anonymously. A 404 there is a private repository this user's GitHub
+        // connection cannot see (it may be another user's, and that one is never
+        // borrowed) or a repository that does not exist. Checked even when the
+        // branch was given: otherwise the clone fails later with no credential
+        // and the reason is lost.
+        if (!installationId) {
             try {
-                if (installationId) {
-                    const info = await github.ghFetch(`/repos/${repoFullName}`, {
-                        token: await github.installationToken(app, installationId)
-                    });
-                    branch = (info && info.default_branch) || '';
-                } else {
-                    branch = (await github.publicRepoInfo(repoFullName)).defaultBranch || '';
-                }
+                const info = await github.publicRepoInfo(repoFullName);
+                if (!branch) branch = info.defaultBranch || '';
             } catch (e) {
-                // 404 without an installation is the interesting case: either the
-                // repository is private and the App cannot see it, or it does not
-                // exist. Both are fixed by installing the App on it.
                 if (e.status === 404) {
-                    return refuse(404, {
-                        error: installationId ? 'repo_not_found' : 'needs_install',
+                    return refuse(403, {
+                        error: 'repo_not_accessible',
                         installUrl: app && app.slug
                             ? `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new`
                             : null
                     });
                 }
+                // Anything else, a rate limit included, only matters when the
+                // branch still has to be found.
+                if (!branch) return refuse(502, { error: 'github_unreachable', detail: e.message });
+            }
+        } else if (!branch) {
+            try {
+                const info = await github.ghFetch(`/repos/${repoFullName}`, {
+                    token: await github.installationToken(app, installationId)
+                });
+                branch = (info && info.default_branch) || '';
+            } catch (e) {
+                if (e.status === 404) return refuse(404, { error: 'repo_not_found' });
                 return refuse(502, { error: 'github_unreachable', detail: e.message });
             }
         }
@@ -1520,6 +1568,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             id,
             name: String(body.name || parsed.repo).slice(0, 80),
             installationId,
+            // The user whose App can read this repository. The project keeps
+            // cloning, polling and redeploying with that App whoever is signed
+            // in, so it stays deployable by every admin of the tenant.
+            githubUserId: installationId ? String(req.user.id) : undefined,
             repoFullName,
             branch,
             rootDir: rootDir || null,
