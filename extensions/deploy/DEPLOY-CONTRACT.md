@@ -2094,6 +2094,53 @@ Nothing here writes. An editable grid needs a primary-key story for tables that
 have none, and that is a decision worth making on its own rather than smuggling
 in behind a read path.
 
+### Putting a file there
+
+A site sometimes needs a file in `data/` that is not in its repository and that
+it does not create itself: an executable it offers for download, a seed file, a
+certificate it reads. The Files section of the Data tab puts it there, for a
+tenant administrator, without access to the host's file system.
+
+| Route | Does |
+|---|---|
+| `GET /api/deploy/projects/:id/files?path=` | One folder: `entries` (name, `type` file, folder or link, bytes, modified), folders first, at most 1000. `running` says whether the site's process runs |
+| `PUT /api/deploy/projects/:id/files?path=&replace=1` | The request body is the file (`application/octet-stream`). Missing folders are created. A file that exists is refused `file_exists` (409) unless `replace=1`. Answers `{ path, bytes, sha256, replaced }` |
+| `GET /api/deploy/projects/:id/files/download?path=` | The file, as an attachment |
+| `DELETE /api/deploy/projects/:id/files?path=` | Deletes one file, never a folder |
+| `GET`, `PUT /api/deploy/files/settings` | The tenant's upload limit, `{ uploadLimitMb }`, 1 to 4096, 200 by default |
+
+Tenant administrator only, all of them. Upload, replace and delete go to the
+activity ledger (`deploy.file.upload`, `deploy.file.replace`,
+`deploy.file.delete`) and to the console, with the user, the path, the size and
+the SHA-256 of the file (of the removed file, for a delete).
+
+What keeps a path inside `data/` (`projectFiles.js`):
+
+- `path` is relative and `/`-separated, 8 segments at most. Each segment is
+  letters, digits, space and `. _ - ( ) +`, starts with a letter, a digit or
+  `_`, and does not end with a dot or a space. So no `..`, no leading dot, no
+  drive, no colon (no alternate data stream), no backslash. A path is refused
+  (`bad_path`), never cleaned into another one.
+- Every existing component is `lstat`ed; a symlink or a junction anywhere is
+  refused, never followed. The chain is walked again after the folders are
+  created. Links are listed as `link` and cannot be opened.
+- The resolved path must be the folder or under it, compared with a separator.
+
+An upload over the limit is refused `too_large` (413) from its
+`Content-Length` before a byte is written, and again while streaming if the
+body is longer than declared. It is written to a temporary file beside its
+target and renamed over it at the end, so a cut upload leaves the old file
+whole and no partial file behind.
+
+The project's database file (`dbFile`, `app.db` by default) and its `-wal`,
+`-shm` and `-journal` files cannot be replaced or deleted while the process
+runs (`db_in_use`, 409).
+
+A file lands in `data/`, so the running site sees it at once, with no
+redeployment, and it survives a deployment, a rollback and a promotion like
+everything else there. It inherits the `(OI)(CI)(M)` grant Aegis puts on
+`data/` before each start.
+
 ## A database of the project's own
 
 A project served by a process keeps its rows in a SQLite file under `data/` by

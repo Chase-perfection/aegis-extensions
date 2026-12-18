@@ -11,6 +11,13 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   its name in `X-Aegis-Client`. The value is shown once and stored as a hash.
   Bad tokens lock the address like bad passwords. `DEPLOY-CONTRACT.md` § "A
   program on a protected site".
+- A tenant administrator puts files in a project's data folder from the Data
+  tab: browse, upload into a subfolder, replace after confirmation, download,
+  delete. The site sees a file at once, without redeploying. Each upload,
+  replacement and deletion goes to the activity log with the user, the path,
+  the size and a SHA-256. Uploads are capped per tenant, 200 MB by default.
+  Paths stay inside the folder and links are never followed.
+  `DEPLOY-CONTRACT.md` § "Putting a file there".
 
 ## 0.2.24
 

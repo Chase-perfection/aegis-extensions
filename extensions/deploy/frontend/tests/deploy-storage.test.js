@@ -458,6 +458,11 @@ test('the Data tab of a switched project shows the summary and the console, not 
   try {
     await waitForProjects(page);
     await page.waitForFunction(() => document.querySelectorAll('#deploy-detail-body .dep-listrow').length === 2, { timeout: 5000 });
+    // The Files section (deploy-data-files.js) stays on a switched project:
+    // `data/` is still there for what is not in the database. It is measured
+    // apart, so the summary is checked alone.
+    assert.ok(await page.$('#deploy-detail-body .dep-data-files'), 'the Files section is offered');
+    await page.evaluate(() => document.querySelector('#deploy-detail-body .dep-data-files').remove());
     const seen = await page.evaluate(() => ({
       tab: document.querySelector('.dep-tab.is-current').textContent.trim(),
       health: document.querySelector('#deploy-detail-body .dep-row-label').textContent.trim(),
