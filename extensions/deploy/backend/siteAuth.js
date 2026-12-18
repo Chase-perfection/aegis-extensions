@@ -62,6 +62,10 @@
  *   (any method but GET, HEAD, OPTIONS) waits for the directory's answer first
  *   and is refused when there is none. See `maybeRevalidate` and `recheckWrite`
  *   for both, and for the one configuration shape neither can run under.
+ * - A program reaches a protected site with a per-project access token
+ *   (`Authorization: Bearer`, siteTokens.js), never with a session. A token
+ *   only opens the path prefixes it was given, over TLS, and never `/__aegis/`.
+ *   See `tokenGate`.
  */
 
 'use strict';
@@ -76,6 +80,7 @@ const authMethods = require('./authMethods');
 const accessPolicy = require('./accessPolicy');
 const siteIcon = require('./siteIcon');
 const siteNotices = require('./siteNotices');
+const siteTokens = require('./siteTokens');
 
 /** Everything under here belongs to the guard and never to the site. */
 const PREFIX = '/__aegis/';
@@ -1562,6 +1567,15 @@ function gate(req, res, { slug, tenantPaths, project, root, viaRouterHostName })
         return true;
     }
 
+    // A program's access token (siteTokens.js). Checked after the TLS refusal
+    // above, so a token never crosses the network in clear, and before any
+    // cookie is read: a token request is answered here or proxied as the token,
+    // never as whoever's session cookie happens to ride along. No CSRF check: no
+    // cookie is involved, so a browser cannot send one on someone's behalf.
+    const bearer = typeof req.headers.authorization === 'string'
+        ? /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization) : null;
+    if (bearer) return tokenGate(req, res, ctx, bearer[1], pathOnly);
+
     const token = readCookie(req, ctx.cookies.session);
     const session = sessionFor(token, slug, projectId);
 
@@ -1740,9 +1754,54 @@ function admit(req, res, session, ctx, pathOnly) {
  * identity at all rather than an empty one, because an application reading an
  * empty header as a user is the failure that null is here to avoid.
  */
+function sendJson(res, status, body, extraHeaders) {
+    res.writeHead(status, Object.assign({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+    }, extraHeaders || {}));
+    res.end(JSON.stringify(body));
+}
+
+/**
+ * A request carrying `Authorization: Bearer`. Returns true when answered here,
+ * false when it may go on to the site as the token's name.
+ *
+ * Refusals are JSON and never a redirect: a program cannot follow a login form.
+ * A value no token of this project carries, and a revoked or expired one,
+ * count against the address like a bad password, and the same lock applies. A
+ * known token on a path it was not given is refused without counting: that is
+ * a misconfigured agent, not someone guessing.
+ *
+ * The token's name reaches the site on `req.aegisClient`, a property no client
+ * can set; `siteServer.proxyTo` turns it into `X-Aegis-Client` after stripping
+ * whatever the client sent under that name. Nothing here logs the value.
+ */
+function tokenGate(req, res, ctx, value, pathOnly) {
+    const ip = clientIp(req);
+    const wait = lockRemaining(ctx.slug, ctx.projectId, ip);
+    if (wait > 0) {
+        sendJson(res, 429, { error: 'too_many_attempts' }, { 'Retry-After': String(wait) });
+        return true;
+    }
+    const result = siteTokens.authenticate(ctx.tenantPaths, ctx.projectId, value, pathOnly, journalIp(ip));
+    if (!result.ok) {
+        if (!result.matched || result.reason !== 'path') {
+            noteFailure(ctx.slug, ctx.projectId, ip);
+            console.warn(`[Deploy] ${ctx.slug}/${ctx.projectId}: access token refused from ${journalIp(ip)} (${result.matched ? result.reason : 'unknown_token'})`);
+        }
+        sendJson(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
+        return true;
+    }
+    req.aegisClient = result.name;
+    return false;
+}
+
 function identityFor(req, { slug, tenantPaths, project }) {
     const projectId = project && project.id;
     if (!projectId) return null;
+    // A token request is the program, not a person, even with a cookie along.
+    if (req && req.aegisClient) return null;
     if (methodFor(slug, tenantPaths, projectId) === authMethods.NONE) return null;
 
     const session = sessionFor(readCookie(req, cookieNames(slug, projectId).session), slug, projectId);

@@ -1704,7 +1704,51 @@ sessions of a site, or of one person on it, from the Authentication tab
 
 These five names are the proxy's public interface. Changing one breaks every
 deployed application reading it, so they are fixed here rather than in the code
-that writes them.
+that writes them. `X-Aegis-Client`, below, is the sixth.
+
+### A program on a protected site
+
+A program with no person in front of it (an agent on a workstation, a script)
+cannot use the sign-in form. A tenant administrator gives it a **program access
+token** instead, in the project's Settings, Program access section.
+
+| Route | Does |
+|---|---|
+| `GET /api/deploy/projects/:id/access-tokens` | The tokens: name, prefixes, created (when, by whom), expiry, revoked, last use (time, address). Never the value |
+| `POST /api/deploy/projects/:id/access-tokens` | `{ name, prefixes: ["/api/agent/"], expiresAt? }`. Answers 201 with the record and `secret`, the only time the value is shown |
+| `DELETE /api/deploy/projects/:id/access-tokens/:tokenId` | Revokes it. The next request with it is refused |
+
+Tenant administrator only, all three. Create and revoke go to the tenant's
+activity ledger (`deploy.token.create`, `deploy.token.revoke`) with the name and
+prefixes, never the value. Refusals: `bad_token_name`, `bad_token_prefixes`,
+`bad_token_expiry`, `token_name_taken`, `too_many_tokens` (100 active per
+site), `unknown_token`.
+
+The program sends `Authorization: Bearer <token>`. At the gate:
+
+- Over TLS only. A clear request is refused `site_not_tls` before the token is
+  read, the same answer a browser gets. No `X-Forwarded-Proto` is trusted.
+- A prefix is matched on a path boundary: `/api/agent` covers `/api/agent` and
+  `/api/agent/x`, never `/api/agents`. A request path containing a dot segment,
+  `//`, a backslash or an encoded `.`, `/` or `\` matches nothing. `/__aegis` can
+  never be granted, so a token cannot reach the sign-in form or open a session.
+- Allowed: the request goes to the site with `X-Aegis-Client: <token name>`
+  (percent-encoded like the other identity headers) and none of the person
+  headers, even when a session cookie rides along. No CSRF check: no cookie is
+  involved, so a browser cannot send one on someone's behalf.
+- Refused: `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer`, never
+  a redirect, nothing proxied. An unknown, revoked or expired value counts
+  against the address like a bad password; five in a row lock it for a minute
+  (`429 too_many_attempts`, `Retry-After`). A valid token on a path it was not
+  given is refused without counting.
+- `X-Aegis-Client` sent by a client is removed on every site, like the other
+  identity headers, so an application may trust it.
+
+The value is 32 random bytes (`aeg_` and 43 base64url characters), stored as a
+SHA-256 verifier in `sites/<id>/site-access-tokens.json`. It appears in no log
+line, error or page after creation. Records are read on each request, so a
+revocation or an expiry applies at once. The last-use stamp is written at most
+once a minute per token, or when the address changes.
 
 ### Which paths are private
 

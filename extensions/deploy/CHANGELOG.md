@@ -2,6 +2,16 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## Unreleased
+
+- A program can reach a protected site without the sign-in form. A tenant
+  administrator creates a program access token in the project's Settings,
+  limited to path prefixes, with an optional expiry, and revokes it there. The
+  program sends `Authorization: Bearer <token>` over HTTPS; the site receives
+  its name in `X-Aegis-Client`. The value is shown once and stored as a hash.
+  Bad tokens lock the address like bad passwords. `DEPLOY-CONTRACT.md` § "A
+  program on a protected site".
+
 ## 0.2.24
 
 - Each published site says whether it is still used. The card shows Responding

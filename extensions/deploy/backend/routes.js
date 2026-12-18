@@ -58,6 +58,7 @@ const authMethods = require('./authMethods');
 const directoryHint = require('./directoryHint');
 const ldap = require('./ldap');
 const siteAuth = require('./siteAuth');
+const siteTokens = require('./siteTokens');
 const firewall = require('./firewall');
 const siteConfig = require('./siteConfig');
 const siteNotices = require('./siteNotices');
@@ -668,7 +669,7 @@ function registerPublic(router, { resolver, moduleGate }) {
 }
 
 /** Routes below the session wall. The module gate is already mounted. */
-function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot }) {
+function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot, recordActivity }) {
     // The tenant journal and the Windows log, for what a protected site's
     // visitors do. Core's `recordSiteEvent(slug, event)` is fire and forget.
     // Absent on an Aegis that predates it: the guard then keeps its console
@@ -3386,6 +3387,58 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         siteAuth.invalidate(req.tenant.slug, null);
         console.log(`[Deploy] ${req.tenant.slug}: pinned authorities removed by ${req.user.email}`);
         return res.json({ success: true, ldap: ldapView(stored) });
+    });
+
+    /**
+     * Program access tokens of one site (siteTokens.js), for a tenant
+     * administrator. The secret is in the answer to the POST and nowhere else:
+     * not in the list, not in a log line, not in the activity ledger.
+     */
+    function tokenActivity(req, project, action, token) {
+        if (typeof recordActivity !== 'function') return;
+        recordActivity(req, 'admin', `deploy.token.${action}`, {
+            system: 'deploy', project: project.id, token: token.name, prefixes: token.prefixes
+        });
+    }
+
+    router.get('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        return res.json({ success: true, tokens: siteTokens.list(req.tenantPaths, project.id) });
+    });
+
+    router.post('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        const body = req.body || {};
+        let created;
+        try {
+            created = siteTokens.create(req.tenantPaths, project.id,
+                { name: body.name, prefixes: body.prefixes, expiresAt: body.expiresAt }, req.user && req.user.email);
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}/${project.id}: access token not saved: ${e.message}`);
+            return res.status(500).json({ success: false, error: 'token_write_failed' });
+        }
+        if (created.error) return res.status(400).json({ success: false, error: created.error });
+        console.log(`[Deploy] ${req.tenant.slug}/${project.id}: access token "${siteAuth.safeLog(created.name)}" created by ${siteAuth.safeLog(req.user && req.user.email)}`);
+        tokenActivity(req, project, 'create', created);
+        return res.status(201).json({ success: true, token: created });
+    });
+
+    router.delete('/api/deploy/projects/:id/access-tokens/:tokenId', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        let revoked;
+        try {
+            revoked = siteTokens.revoke(req.tenantPaths, project.id, req.params.tokenId);
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}/${project.id}: access token not revoked: ${e.message}`);
+            return res.status(500).json({ success: false, error: 'token_write_failed' });
+        }
+        if (!revoked) return res.status(404).json({ success: false, error: 'unknown_token' });
+        console.log(`[Deploy] ${req.tenant.slug}/${project.id}: access token "${siteAuth.safeLog(revoked.name)}" revoked by ${siteAuth.safeLog(req.user && req.user.email)}`);
+        tokenActivity(req, project, 'revoke', revoked);
+        return res.json({ success: true, token: revoked });
     });
 
     /**

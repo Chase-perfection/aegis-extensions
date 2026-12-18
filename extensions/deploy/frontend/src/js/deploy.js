@@ -3663,6 +3663,8 @@
 
         // What the site says to its visitors (deploy-notices.js).
         if (window.DeployNotices) wrap.appendChild(window.DeployNotices.section(project));
+        // The tokens a program uses instead of the sign-in form (deploy-site-tokens.js).
+        if (window.DeploySiteTokens) wrap.appendChild(window.DeploySiteTokens.section(project));
 
         wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_branch_title', 'Tracked branch')));
         if (project.parentId) {
