@@ -217,15 +217,15 @@ async function sweep({ pathsFor, tenantsRoot }) {
     }
 
     for (const { slug, tenantPaths } of projectStore.tenantsWithProjects(tenantsRoot(), pathsFor)) {
-        // Resolved per tenant, and inside the loop for that reason: a
-        // registration belongs to one tenant, so the sweep cannot hold one App
-        // and spend it on every project it walks past. May be null, and that is
-        // a normal state: a project on a public repository is polled and cloned
-        // with no credential at all, so a missing App stops only the private
-        // ones, tenant by tenant.
-        const app = machineStore.getGitHubApp(slug);
-
         for (const project of projectStore.listProjects(tenantPaths)) {
+            // Resolved per project: a registration belongs to one user of one
+            // tenant, so the sweep cannot hold one App and spend it on every
+            // project it walks past. The project's creator's App, or the legacy
+            // tenant App for a project that predates per-user connections. May be
+            // null, and that is a normal state: a project on a public repository
+            // is polled and cloned with no credential at all, so a missing App
+            // stops only the private ones.
+            const app = machineStore.appForProject(slug, project);
             if (project.installationId && !(app && app.privateKey)) continue;
             if (!shouldPoll(project, slug, tick)) continue;
             // Sequential on purpose: the clone that may follow is disk-bound, and
@@ -262,4 +262,4 @@ function startPoller({ pathsFor, tenantsRoot, intervalMs }) {
     return timer;
 }
 
-module.exports = { startPoller, shouldPoll, decide, clearPollError, DEFAULT_INTERVAL_MS, SAME_SHA_ATTEMPTS };
+module.exports = { startPoller, sweep, shouldPoll, decide, clearPollError, DEFAULT_INTERVAL_MS, SAME_SHA_ATTEMPTS };

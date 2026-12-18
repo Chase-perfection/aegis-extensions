@@ -72,8 +72,10 @@ github.verifyAppCredentials = async (appId) => ({
 
 const routes = require('../routes');
 
-console.log = () => { };
-console.warn = () => { };
+// Kept, so the webhook tests can tell a verified push from a rejected one.
+const logged = [];
+console.log = (...a) => { logged.push(a.join(' ')); };
+console.warn = (...a) => { logged.push(a.join(' ')); };
 
 const TENANTS_ROOT = path.join(DATA_ROOT, 'tenants');
 fs.mkdirSync(TENANTS_ROOT, { recursive: true });
@@ -281,4 +283,169 @@ test('registering a different App id leaves the legacy App and its projects alon
     assert.strictEqual(machineStore.getGitHubApp(slug).appId, '900');
     assert.strictEqual(machineStore.getUserGitHubApp(slug, '13').appId, '222');
     assert.strictEqual(projectStore.getProject(pathsFor(slug), 'old-site').githubUserId, undefined);
+});
+
+// --- Background paths and projects shared inside the tenant -------------------
+
+/** A project record as creation would leave it, owned by `owner` (a user id) or by nobody. */
+function seedProject(slug, id, owner, repo) {
+    fs.mkdirSync(pathsFor(slug).deploy, { recursive: true });
+    const record = { id, name: id, repoFullName: repo || 'acme/private-a', branch: 'main', installationId: 1001, port: 3090 };
+    if (owner) record.githubUserId = owner;
+    projectStore.saveProject(pathsFor(slug), record);
+}
+
+test('a redeploy by user B still uses the App of the project\'s creator, never B\'s', async () => {
+    const slug = 't-redeploy';
+    connectBoth(slug);
+    seedProject(slug, 'site-a', '12');
+
+    const res = await call('POST /api/deploy/projects/:id/redeploy',
+        request(slug, 'b', { params: { id: 'site-a' } }));
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(deployed[deployed.length - 1].appId, '111', 'A\'s App, not B\'s 222');
+});
+
+test('a project without an owner keeps deploying with the legacy tenant App', async () => {
+    const slug = 't-redeploy-legacy';
+    machineStore.saveGitHubApp(slug, { appId: '900', privateKey: KEY });
+    machineStore.saveUserGitHubApp(slug, '13', { appId: '222', privateKey: KEY });
+    seedProject(slug, 'old-site', null);
+
+    const res = await call('POST /api/deploy/projects/:id/redeploy',
+        request(slug, 'b', { params: { id: 'old-site' } }));
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(deployed[deployed.length - 1].appId, '900');
+});
+
+test('a project whose creator disconnected is refused rather than deployed with someone else\'s App', async () => {
+    const slug = 't-redeploy-gone';
+    machineStore.saveUserGitHubApp(slug, '13', { appId: '222', privateKey: KEY });
+    seedProject(slug, 'site-a', '12');
+    const before = deployed.length;
+
+    const res = await call('POST /api/deploy/projects/:id/redeploy',
+        request(slug, 'b', { params: { id: 'site-a' } }));
+    assert.strictEqual(res.status, 409);
+    assert.strictEqual(res.body.error, 'github_not_connected');
+    assert.strictEqual(deployed.length, before);
+});
+
+test('projects stay shared: admin B edits the environment and the protection of A\'s project', async () => {
+    const slug = 't-shared';
+    connectBoth(slug);
+    seedProject(slug, 'site-a', '12');
+
+    const env = await call('PUT /api/deploy/projects/:id/env', request(slug, 'b', {
+        params: { id: 'site-a' }, body: { entries: [{ key: 'GREETING', value: 'hello' }] }
+    }));
+    assert.strictEqual(env.status, 200, JSON.stringify(env.body));
+
+    const auth = await call('POST /api/deploy/projects/:id/auth', request(slug, 'b', {
+        params: { id: 'site-a' }, body: { method: 'none' }
+    }));
+    assert.strictEqual(auth.status, 200, JSON.stringify(auth.body));
+
+    const stored = projectStore.getProject(pathsFor(slug), 'site-a');
+    assert.strictEqual(stored.githubUserId, '12', 'editing it does not change whose App it uses');
+    assert.ok(stored.env, 'the variable was stored');
+
+    // A member still cannot.
+    const member = await call('PUT /api/deploy/projects/:id/env', request(slug, 'm', {
+        params: { id: 'site-a' }, body: { entries: [{ key: 'GREETING', value: 'x' }] }
+    }));
+    assert.strictEqual(member.status, 403);
+});
+
+test('a preview carries the owner of its parent', async () => {
+    const slug = 't-preview';
+    connectBoth(slug);
+    seedProject(slug, 'site-a', '12');
+
+    const res = await call('POST /api/deploy/projects/:id/previews', request(slug, 'b', {
+        params: { id: 'site-a' }, body: { branch: 'feature-x', runId: 'previewownerrun01' }
+    }));
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(deployed[deployed.length - 1].appId, '111');
+    const preview = projectStore.listProjects(pathsFor(slug)).find((p) => p.parentId === 'site-a');
+    assert.strictEqual(preview.githubUserId, '12');
+});
+
+test('the poller resolves the App per project', async () => {
+    const slug = 't-poll';
+    connectBoth(slug);
+    machineStore.saveGitHubApp(slug, { appId: '900', privateKey: KEY });
+    seedProject(slug, 'site-a', '12', 'acme/poll-only');
+    seedProject(slug, 'site-b', '13', 'acme/poll-only');
+    seedProject(slug, 'site-old', null, 'acme/poll-only');
+
+    const seen = {};
+    const real = github.branchHead;
+    github.branchHead = async (app, installationId, repo, branch) => {
+        seen[repo + '#' + installationId + '#' + (app ? app.appId : 'none')] = true;
+        return { sha: null, etag: null, moved: false };
+    };
+    const poller = require('../poller');
+    try {
+        await poller.sweep({ pathsFor, tenantsRoot: () => TENANTS_ROOT });
+    } finally {
+        github.branchHead = real;
+    }
+    const apps = Object.keys(seen).filter((k) => k.startsWith('acme/poll-only#')).map((k) => k.split('#')[2]).sort();
+    assert.deepStrictEqual(apps, ['111', '222', '900'], JSON.stringify(seen));
+});
+
+// --- The webhook ----------------------------------------------------------------
+
+function webhook(slug, secret, delivery) {
+    const body = { ref: 'refs/heads/main', after: 'c'.repeat(40), repository: { full_name: 'acme/site' } };
+    const raw = Buffer.from(JSON.stringify(body));
+    const headers = {
+        'x-github-event': 'push',
+        'x-github-delivery': delivery,
+        'x-hub-signature-256': secret
+            ? 'sha256=' + require('crypto').createHmac('sha256', secret).update(raw).digest('hex')
+            : undefined
+    };
+    const hooks = new Map();
+    routes.registerPublic({ post: (p, ...chain) => hooks.set(p, chain) },
+        { resolver: (q, s, n) => n(), moduleGate: (q, s, n) => n() });
+    const chain = hooks.get('/api/deploy/webhook');
+    return new Promise((resolve) => {
+        const res = { status(c) { this.code = c; return this; }, json() { resolve(this.code); } };
+        const req = {
+            tenant: { slug }, rawBody: raw, body, get: (h) => headers[h.toLowerCase()]
+        };
+        let i = 0;
+        const next = () => chain[i++](req, res, next);
+        next();
+    });
+}
+
+test('a webhook signed with user B\'s secret is verified, one signed with no known secret is dropped', async () => {
+    const slug = 't-hook';
+    machineStore.saveUserGitHubApp(slug, '12', { appId: '111', privateKey: KEY, webhookSecret: 'secret-a' });
+    machineStore.saveUserGitHubApp(slug, '13', { appId: '222', privateKey: KEY, webhookSecret: 'secret-b' });
+    machineStore.saveGitHubApp(slug, { appId: '900', privateKey: KEY, webhookSecret: 'secret-legacy' });
+
+    for (const [secret, id] of [['secret-b', 'delivery-b'], ['secret-a', 'delivery-a'], ['secret-legacy', 'delivery-l']]) {
+        logged.length = 0;
+        assert.strictEqual(await webhook(slug, secret, id), 202);
+        assert.ok(logged.some((l) => l.includes('verified push acme/site@main')), `${secret} was not verified`);
+    }
+
+    logged.length = 0;
+    assert.strictEqual(await webhook(slug, 'secret-unknown', 'delivery-x'), 202, 'the answer never says why');
+    assert.ok(!logged.some((l) => l.includes('verified push')), 'an unknown secret must not be acted on');
+    assert.ok(logged.some((l) => l.includes('signature rejected')));
+
+    logged.length = 0;
+    assert.strictEqual(await webhook(slug, null, 'delivery-y'), 202);
+    assert.ok(!logged.some((l) => l.includes('verified push')));
+});
+
+test('a tenant with no App secret answers 202 and does nothing', async () => {
+    logged.length = 0;
+    assert.strictEqual(await webhook('t-hook-none', 'anything', 'delivery-z'), 202);
+    assert.ok(!logged.some((l) => l.includes('verified push')));
 });

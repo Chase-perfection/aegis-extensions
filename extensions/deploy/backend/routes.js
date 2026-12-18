@@ -650,10 +650,15 @@ function registerPublic(router, { resolver, moduleGate }) {
         const raw = req.rawBody;
         if (!raw || raw.length > MAX_BODY_BYTES) return accept();
 
-        const app = machineStore.getGitHubApp(req.tenant.slug);
-        if (!app || !app.webhookSecret) return accept();
+        // Every App of the tenant, one per user plus the legacy one: the
+        // delivery is signed with the secret of the App that sent it, and the
+        // body cannot say which that was before it is verified. The first App
+        // whose secret matches wins; none matching is the same uniform answer.
+        const apps = machineStore.listTenantGitHubApps(req.tenant.slug).filter((a) => a.webhookSecret);
+        if (!apps.length) return accept();
 
-        if (!verifySignature(raw, req.get('X-Hub-Signature-256'), app.webhookSecret)) {
+        const signature = req.get('X-Hub-Signature-256');
+        if (!apps.some((a) => verifySignature(raw, signature, a.webhookSecret))) {
             console.warn(`[Deploy] ${req.tenant.slug}: webhook signature rejected`);
             return accept();
         }
@@ -1721,14 +1726,18 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * since fixed.
      */
     router.post('/api/deploy/projects/:id/redeploy', requireOptIn, requireRole('admin'), async (req, res) => {
-        const app = withApp(req, res);
-        if (!app) return undefined;
-
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_project' });
         }
         const project = projectStore.getProject(req.tenantPaths, req.params.id);
         if (!project) return res.status(404).json({ success: false, error: 'unknown_project' });
+
+        // The project's own App, not the signed-in user's: it stays deployable by
+        // every admin of the tenant, and never with somebody else's credential.
+        const app = machineStore.appForProject(req.tenant.slug, project);
+        if (project.installationId && !(app && app.privateKey)) {
+            return res.status(409).json({ success: false, error: 'github_not_connected' });
+        }
 
         const run = runs.start({
             id: (req.body || {}).runId,
@@ -1818,13 +1827,13 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         // install where no App was ever registered. The one case that does need
         // it is checked below, once the record says whether an installation is
         // involved.
-        const app = machineStore.getGitHubApp(req.tenant.slug);
-
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_project' });
         }
         const project = projectStore.getProject(req.tenantPaths, req.params.id);
         if (!project) return res.status(404).json({ success: false, error: 'unknown_project' });
+        // The project's own App, whoever is signed in.
+        const app = machineStore.appForProject(req.tenant.slug, project);
         if (project.parentId) {
             return res.status(400).json({ success: false, error: 'preview_branch_fixed' });
         }
@@ -2032,12 +2041,13 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * one. It answers on its own port, like every site here.
      */
     router.post('/api/deploy/projects/:id/previews', requireOptIn, requireRole('admin'), async (req, res) => {
-        const app = machineStore.getGitHubApp(req.tenant.slug);
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_project' });
         }
         const parent = projectStore.getProject(req.tenantPaths, req.params.id);
         if (!parent) return res.status(404).json({ success: false, error: 'unknown_project' });
+        // The parent's App: a preview reads the same repository.
+        const app = machineStore.appForProject(req.tenant.slug, parent);
         if (parent.parentId) {
             // A preview of a preview has no meaning: the branch is the axis, and
             // it is already spent.
@@ -2085,6 +2095,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             name: previews.nameFor(parent, branch),
             parentId: parent.id,
             installationId: parent.installationId || null,
+            // Whose App reads this repository, so the poller and a redeploy
+            // resolve the same one as for the parent.
+            githubUserId: parent.githubUserId || undefined,
             repoFullName: parent.repoFullName,
             branch,
             rootDir: parent.rootDir || null,
