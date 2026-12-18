@@ -107,15 +107,17 @@ test('a slug the store will not key is refused, not silently dropped', () => {
 
 test('publicStatus reports connection per tenant and never leaks a secret', () => {
     withStore((machineStore) => {
-        machineStore.saveGitHubApp('acme', { appId: 111, slug: 'aegis-deploy-acme', privateKey: KEY_A });
+        // The connection is per user now: the status is read for (tenant, user).
+        machineStore.saveUserGitHubApp('acme', '12', { appId: 111, slug: 'aegis-deploy-acme', privateKey: KEY_A });
 
-        const mine = machineStore.publicStatus('acme');
+        const mine = machineStore.publicStatus('acme', '12');
         assert.strictEqual(mine.github.connected, true);
         assert.strictEqual(mine.github.appId, 111);
         assert.ok(!('privateKey' in mine.github), 'no key may reach a browser payload');
         assert.ok(!JSON.stringify(mine).includes('PRIVATE KEY'));
 
-        assert.strictEqual(machineStore.publicStatus('globex').github.connected, false);
+        assert.strictEqual(machineStore.publicStatus('globex', '12').github.connected, false);
+        assert.strictEqual(machineStore.publicStatus('acme', '13').github.connected, false);
     });
 });
 
