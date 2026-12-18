@@ -2,6 +2,21 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## 0.2.25
+
+- The GitHub connection is per user. Two administrators of one tenant used to
+  share one App, and an App created from the page installs only on the account
+  that created it, so the second one listed, and could deploy, the first one's
+  private repositories. Each administrator now connects their own App and only
+  reads through it. Pasting the URL of a repository only someone else's App can
+  read is refused with `repo_not_accessible`.
+- The installation and repository lists are administrator only.
+- A project keeps deploying with the App of the person who created it, whoever
+  is signed in, and every administrator still sees and manages every project.
+- Projects created before this change keep deploying with the App registered
+  then. It is not offered for new projects; its owner takes it over by
+  connecting it by hand with the same App id and a new private key.
+
 ## 0.2.24
 
 - Each published site says whether it is still used. The card shows Responding

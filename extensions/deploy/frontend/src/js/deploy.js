@@ -216,7 +216,21 @@
             deploy_perf_chart_latency: 'Response time',
             deploy_perf_chart_errors: 'Server errors (5xx)',
             deploy_perf_returning_short: 'Returning',
-            deploy_perf_new_short: 'New'
+            deploy_perf_new_short: 'New',
+            // The GitHub connection is per user, not per tenant. New keys rather
+            // than new wording under the old ones: the core table keeps the old
+            // wording for a key it already defines.
+            deploy_mine_title: 'Your GitHub connection',
+            deploy_mine_body: 'This App is yours: only you can list and deploy the repositories it reads, and each administrator connects their own. It belongs to the account that created it, and while it is private it installs only there. To read repositories owned by another account, forget it here and register one under that account. Only your App is forgotten: projects other people created keep deploying with theirs.',
+            deploy_mine_forget: 'Forget my App',
+            deploy_mine_connect_body: 'Aegis registers a GitHub App of its own, for you alone. You confirm it on GitHub, you choose which repositories it may read, and no personal access token is ever stored here. The App and its key are yours: no other administrator, and no other tenant on this server, can use them or see your repositories.',
+            deploy_mine_missing_detail: 'Aegis registers a GitHub App of your own, so it never holds a personal access token. Use Connect GitHub below: it takes one click and a confirmation on github.com.',
+            deploy_mine_registered_which: 'Registered by you: $1',
+            deploy_mine_already: 'You already have a GitHub App connected. Reload the page to see it.',
+            deploy_mine_not_connected: 'Connect your GitHub first.',
+            deploy_mine_legacy: 'Projects created before connections were per user keep deploying with the earlier App. Its owner takes it back by connecting it by hand with a new private key.',
+            deploy_mine_legacy_cta: 'Connect it by hand',
+            deploy_mine_not_visible: 'That repository is not visible to your GitHub connection. If it is private, install your App on it; if the URL is wrong, check it.'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -410,7 +424,18 @@
             deploy_perf_chart_latency: 'Temps de réponse',
             deploy_perf_chart_errors: 'Erreurs serveur (5xx)',
             deploy_perf_returning_short: 'Reviennent',
-            deploy_perf_new_short: 'Nouveaux'
+            deploy_perf_new_short: 'Nouveaux',
+            deploy_mine_title: 'Votre connexion GitHub',
+            deploy_mine_body: 'Cette App est la vôtre : vous seul listez et déployez les dépôts qu\'elle lit, et chaque administrateur connecte la sienne. Elle appartient au compte qui l\'a créée et, tant qu\'elle est privée, ne s\'installe que là. Pour lire les dépôts d\'un autre compte, oubliez-la ici et enregistrez-en une sous ce compte. Seule votre App est oubliée : les projets créés par d\'autres continuent de se déployer avec la leur.',
+            deploy_mine_forget: 'Oublier mon App',
+            deploy_mine_connect_body: 'Aegis enregistre une App GitHub rien que pour vous. Vous la confirmez sur GitHub, vous choisissez les dépôts qu\'elle peut lire, et aucun jeton d\'accès personnel n\'est jamais stocké ici. L\'App et sa clé sont les vôtres : aucun autre administrateur, aucun autre tenant de ce serveur ne peut les utiliser ni voir vos dépôts.',
+            deploy_mine_missing_detail: 'Aegis enregistre une App GitHub rien que pour vous, donc il ne détient jamais de jeton d\'accès personnel. Utilisez Connecter GitHub ci-dessous : un clic et une confirmation sur github.com.',
+            deploy_mine_registered_which: 'Enregistrée par vous : $1',
+            deploy_mine_already: 'Vous avez déjà une App GitHub connectée. Rechargez la page pour la voir.',
+            deploy_mine_not_connected: 'Connectez d\'abord votre GitHub.',
+            deploy_mine_legacy: 'Les projets créés avant que les connexions soient par utilisateur continuent de se déployer avec l\'App précédente. Son propriétaire la reprend en la connectant à la main avec une nouvelle clé privée.',
+            deploy_mine_legacy_cta: 'La connecter à la main',
+            deploy_mine_not_visible: 'Votre connexion GitHub ne voit pas ce dépôt. S\'il est privé, installez-y votre App ; si l\'URL est fausse, corrigez-la.'
         }
     };
     (function mergeOwnStrings() {
@@ -866,7 +891,7 @@
             readinessEl.appendChild(row(
                 'todo',
                 tr('deploy_gh_missing_label', 'No GitHub App yet'),
-                tr('deploy_gh_missing_detail', 'Aegis registers a GitHub App of its own, for this tenant, so it never holds a personal access token. Use Connect GitHub below: it takes one click and a confirmation on github.com.'),
+                tr('deploy_mine_missing_detail', 'Aegis registers a GitHub App of your own, so it never holds a personal access token. Use Connect GitHub below: it takes one click and a confirmation on github.com.'),
                 ''
             ));
         }
@@ -936,7 +961,7 @@
         bad_private_key: ['deploy_manual_bad_key', 'That is not a private key. Paste the whole .pem file, including the BEGIN and END lines.'],
         github_rejected_credentials: ['deploy_manual_rejected', 'GitHub refused these credentials. Check the App ID, and generate a fresh key if the old one was deleted.'],
         app_id_key_mismatch: ['deploy_manual_mismatch', 'That key belongs to a different App than the ID you entered.'],
-        github_already_connected: ['deploy_manual_already', 'A GitHub App is already connected for this tenant. Reload the page to see it.'],
+        github_already_connected: ['deploy_mine_already', 'You already have a GitHub App connected. Reload the page to see it.'],
         github_unreachable: ['deploy_manual_unreachable', 'Aegis could not reach github.com. Check outbound HTTPS from this server.']
     };
 
@@ -1589,7 +1614,10 @@
         bad_branch: ['deploy_new_bad_branch', 'That branch name is not one Aegis will pass to git.',
             'deploy_ref_bad_branch', 'A branch name Aegis will not pass to git'],
         bad_installation: ['deploy_new_bad_install', 'Pick an account above first.'],
-        github_not_connected: ['deploy_new_not_connected', 'No GitHub App is connected on this server.'],
+        github_not_connected: ['deploy_mine_not_connected', 'Connect your GitHub first.'],
+        // The repository is private to somebody else's GitHub connection, or does not
+        // exist. Same fix as needs_install (install your App on it), same grant link.
+        repo_not_accessible: ['deploy_mine_not_visible', 'That repository is not visible to your GitHub connection. If it is private, install your App on it; if the URL is wrong, check it.'],
         deploy_failed: ['deploy_new_failed', 'The clone failed. Check that the branch exists and that this server reaches github.com.',
             'deploy_ref_deploy_failed', 'The clone itself failed'],
         // Everything below used to arrive as deploy_failed, which told the
@@ -1807,9 +1835,12 @@
             url: '/api/deploy/projects',
             body: body,
             label: '/api/deploy/projects',
-            // needs_install has its own grant-link handling below, so it is
-            // kept out of the table lookup this helper does on our behalf.
-            errorFor: function (code) { return code === 'needs_install' ? null : DEPLOY_ERRORS[code]; },
+            // needs_install and repo_not_accessible have their own grant-link
+            // handling below, so they are kept out of the table lookup this
+            // helper does on our behalf.
+            errorFor: function (code) {
+                return code === 'needs_install' || code === 'repo_not_accessible' ? null : DEPLOY_ERRORS[code];
+            },
             report: both
         })
             .then(function (res) {
@@ -1819,9 +1850,11 @@
                     report('');
                     return loadProjects();
                 }
-                if (data && data.error === 'needs_install') {
-                    both(tr('deploy_new_needs_install',
-                        'Aegis cannot see that repository. If it is private, install the GitHub App on it; if the URL is wrong, check it.'));
+                if (data && (data.error === 'needs_install' || data.error === 'repo_not_accessible')) {
+                    both(data.error === 'repo_not_accessible'
+                        ? tr('deploy_mine_not_visible', DEPLOY_ERRORS.repo_not_accessible[1])
+                        : tr('deploy_new_needs_install',
+                            'Aegis cannot see that repository. If it is private, install the GitHub App on it; if the URL is wrong, check it.'));
                     if (data.installUrl) {
                         var link = el('a', 'dep-btn dep-btn-link',
                             tr('deploy_install_cta', 'Install the App on GitHub'));
@@ -1892,6 +1925,24 @@
      */
     var registeredWired = false;
 
+    /**
+     * Says so when an App from before per-user connections still serves projects
+     * here and this user has none of their own. It is never offered for a new
+     * project: its owner takes it back by registering it again by hand, which the
+     * server accepts only for the same App id with a key GitHub verifies.
+     */
+    function paintLegacy(legacy, connected) {
+        var note = document.getElementById('deploy-legacy-note');
+        if (!note) return;
+        note.hidden = !(legacy && !connected);
+        if (note.hidden) return;
+        note.textContent = tr('deploy_mine_legacy',
+            'Projects created before connections were per user keep deploying with the earlier App. Its owner takes it back by connecting it by hand with a new private key.') + ' ';
+        var link = el('a', 'dep-link', tr('deploy_mine_legacy_cta', 'Connect it by hand'));
+        link.href = '#deploy-manual';
+        note.appendChild(link);
+    }
+
     function paintRegistered(gh) {
         var block = document.getElementById('deploy-registered');
         if (!block) return;
@@ -1901,7 +1952,7 @@
 
         var which = document.getElementById('deploy-registered-which');
         if (which) {
-            which.textContent = tr('deploy_registered_which', 'Registered: $1')
+            which.textContent = tr('deploy_mine_registered_which', 'Registered by you: $1')
                 .replace('$1', gh.slug || ('app ' + gh.appId));
         }
 
@@ -7900,6 +7951,7 @@
                     runtimeRow.hidden = !(data.capabilities && data.capabilities.runtimes);
                 }
                 paintRegistered(data.github);
+                paintLegacy(data.legacyGitHub, !!(data.github && data.github.connected));
                 if (data.github && data.github.connected) {
                     return loadProjects().then(loadGithub);
                 }
