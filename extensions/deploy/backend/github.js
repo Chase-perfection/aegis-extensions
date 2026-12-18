@@ -316,8 +316,15 @@ function manifestAction(owner, state) {
  */
 const APP_NAME_MAX = 34;
 
-function appNameFor(tenantSlug, installTag) {
-    const tag = String(installTag || '');
+/**
+ * With `userId`, the name also carries the user: each user registers their own
+ * App, and two of them under one tenant and one install would otherwise ask for
+ * the same name, which GitHub refuses.
+ */
+function appNameFor(tenantSlug, installTag, userId) {
+    const base = String(installTag || '');
+    const user = userId == null || userId === '' ? '' : `u${userId}`;
+    const tag = base && user ? `${base}-${user}` : base || user;
     const room = APP_NAME_MAX - 'Aegis Deploy ()'.length - (tag ? tag.length + 1 : 0);
     const slug = String(tenantSlug || '').slice(0, Math.max(room, 1)).replace(/-+$/, '');
     return `Aegis Deploy (${tag ? slug + '-' + tag : slug})`;

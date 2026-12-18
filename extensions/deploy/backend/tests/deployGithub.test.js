@@ -133,6 +133,17 @@ test('the App name fits the 34 characters GitHub allows and keeps the tag', () =
   assert.ok(!/--/.test(appNameFor('abcdefghijk-mnop', '3f9a1c')));
 });
 
+// Each user registers their own App, so two users of one tenant on one install
+// need two names. The user suffix is never the part that gets cut.
+test('the App name carries the user and still fits 34 characters', () => {
+  assert.strictEqual(appNameFor('acme', 'k3f9', '12'), 'Aegis Deploy (acme-k3f9-u12)');
+  assert.notStrictEqual(appNameFor('acme', 'k3f9', '12'), appNameFor('acme', 'k3f9', '13'));
+  const name = appNameFor('a-very-long-tenant-slug-that-goes-on-and-on-and', 'k3f9', '123456');
+  assert.ok(name.length <= 34, name);
+  assert.ok(name.endsWith('-u123456)'), name);
+  assert.strictEqual(appNameFor('acme', 'k3f9'), 'Aegis Deploy (acme-k3f9)');
+});
+
 test('appSettingsUrl opens the existing App under the account that owns it', () => {
   assert.strictEqual(appSettingsUrl('', 'aegis-deploy-acme'),
     'https://github.com/settings/apps/aegis-deploy-acme');
