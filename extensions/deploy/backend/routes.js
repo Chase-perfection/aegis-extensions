@@ -1111,7 +1111,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         try {
             res.json({ success: true, repos: await github.listRepos(app, id) });
         } catch (e) {
-            if (e.status === 401) github.forgetInstallationToken(id);
+            if (e.status === 401) github.forgetInstallationToken(id, app);
             return ghError(res, e, 'listRepos');
         }
     });
@@ -1175,7 +1175,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 branches
             });
         } catch (e) {
-            if (e.status === 401 && installationId) github.forgetInstallationToken(installationId);
+            if (e.status === 401 && installationId) github.forgetInstallationToken(installationId, app);
             // 404 without an installation is a private repository the App was
             // never given, which is the same sentence project creation says.
             if (e.status === 404) {
@@ -1576,7 +1576,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // The user whose App can read this repository. The project keeps
             // cloning, polling and redeploying with that App whoever is signed
             // in, so it stays deployable by every admin of the tenant.
-            githubUserId: installationId ? String(req.user.id) : undefined,
+            // Stamped on a public repository too: an unstamped project falls
+            // back to the legacy App, which would read the repository with a
+            // credential nobody proved theirs if it turned private later.
+            githubUserId: String(req.user.id),
             repoFullName,
             branch,
             rootDir: rootDir || null,
@@ -1865,7 +1868,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 return res.status(404).json({ success: false, error: 'branch_gone' });
             }
             if (e.status === 401 && project.installationId) {
-                github.forgetInstallationToken(project.installationId);
+                github.forgetInstallationToken(project.installationId, app);
             }
             return ghError(res, e, 'branchHead');
         }

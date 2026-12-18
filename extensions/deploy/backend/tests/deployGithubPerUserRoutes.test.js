@@ -211,13 +211,16 @@ test('A creates a project from their own App and it records whose App that was',
     assert.strictEqual(deployed[deployed.length - 1].appId, '111', 'cloned with A\'s App');
 });
 
-test('a public repository needs no App and carries no owner', async () => {
+test('a public repository needs no App and still records its creator', async () => {
     const res = await call('POST /api/deploy/projects', request('t-public', 'b', {
         body: { runId: 'createpublicrepo01', repoUrl: 'https://github.com/acme/open', branch: 'main' }
     }));
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
     const stored = projectStore.getProject(pathsFor('t-public'), res.body.project.id);
-    assert.strictEqual(stored.githubUserId, undefined);
+    // Stamped so the project never falls back to the legacy App: if the
+    // repository turns private later, only its creator's App may read it.
+    assert.strictEqual(stored.githubUserId, String(USERS.b.id));
+    assert.strictEqual(stored.installationId, null);
 });
 
 test('the status is the signed-in user\'s own connection, and names the legacy App without a key', async () => {

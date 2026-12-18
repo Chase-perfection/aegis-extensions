@@ -131,8 +131,21 @@ async function exchangeManifestCode(code) {
  */
 const tokenCache = new Map();
 
+/**
+ * Keyed by App and installation, never by installation alone. Each user holds
+ * their own App, and installation ids are small integers anyone can guess: a
+ * cache keyed by the id alone would hand the token another user's App minted
+ * to whoever asks for that id next, without their App ever being asked.
+ * Only the App that owns an installation can mint for it, so the mint is the
+ * access check and the cache must not skip it.
+ */
+function tokenKey(app, installationId) {
+    return `${app && app.appId}:${String(installationId)}`;
+}
+
 async function installationToken(app, installationId) {
-    const hit = tokenCache.get(installationId);
+    const key = tokenKey(app, installationId);
+    const hit = tokenCache.get(key);
     // 5 minute margin, so a token cannot expire between this check and its use.
     if (hit && hit.expiresAt - Date.now() > 5 * 60 * 1000) return hit.token;
 
@@ -140,13 +153,24 @@ async function installationToken(app, installationId) {
     const r = await ghFetch(`/app/installations/${encodeURIComponent(installationId)}/access_tokens`, {
         token: jwt, method: 'POST'
     });
-    tokenCache.set(installationId, { token: r.token, expiresAt: new Date(r.expires_at).getTime() });
+    tokenCache.set(key, { token: r.token, expiresAt: new Date(r.expires_at).getTime() });
     return r.token;
 }
 
-/** Drops a cached token. Call after a 401, so the next attempt re-mints. */
-function forgetInstallationToken(installationId) {
-    tokenCache.delete(installationId);
+/**
+ * Drops a cached token. Call after a 401, so the next attempt re-mints.
+ * Without `app`, every App's token for that installation goes: forgetting too
+ * much costs one mint, forgetting too little keeps a revoked token.
+ */
+function forgetInstallationToken(installationId, app) {
+    if (app) {
+        tokenCache.delete(tokenKey(app, installationId));
+        return;
+    }
+    const suffix = `:${String(installationId)}`;
+    for (const key of tokenCache.keys()) {
+        if (key.endsWith(suffix)) tokenCache.delete(key);
+    }
 }
 
 /** Every account that installed this App. Authenticated as the App itself. */

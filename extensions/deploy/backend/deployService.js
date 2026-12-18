@@ -254,7 +254,7 @@ async function tokenForProject(app, tenantPaths, project, say) {
             return await github.installationToken(app, stored);
         } catch (e) {
             if (e.status !== 404 && e.status !== 401) throw e;
-            github.forgetInstallationToken(stored);
+            github.forgetInstallationToken(stored, app);
             if (say) {
                 say.log(`The GitHub installation this project was created with (${stored}) is not this App's `
                     + 'any more. Looking the repository up again.\n');
