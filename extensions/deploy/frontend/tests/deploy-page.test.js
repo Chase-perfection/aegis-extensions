@@ -838,8 +838,11 @@ test('saving sends only the fields that changed, and says so', async () => {
     // Past the 'Enregistrement en cours.' the click puts there, to whatever the answer left.
     await page.waitForFunction(function () {
       var n = document.querySelector('#deploy-settings-note');
+      // Both languages of the in-progress sentence: the French one is what
+      // the dashboard shows, and missing it read the note before the answer.
       return !!n && !n.hidden && n.textContent.trim().length > 0 &&
-        n.textContent.indexOf('Saving') === -1;
+        n.textContent.indexOf('Saving') === -1 &&
+        n.textContent.indexOf('Enregistrement en cours') === -1;
     }, { timeout: 5000 });
 
     assert.strictEqual(sent.length, 1, 'the form did not send exactly one request');

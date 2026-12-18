@@ -372,8 +372,11 @@ function readForm(page) {
 async function waitForNote(page) {
     await page.waitForFunction(() => {
         const n = document.getElementById('deploy-auth-note');
+        // The in-progress sentence in both languages: the dashboard ships in
+        // French, and waiting only for the English one let the test read the
+        // note while the scan was still running.
         return !n.hidden && n.textContent.trim() !== ''
-            && !/^Looking for what Aegis/.test(n.textContent.trim());
+            && !/^(Looking for what Aegis|Recherche de ce qu)/.test(n.textContent.trim());
     }, { timeout: 5000 });
 }
 

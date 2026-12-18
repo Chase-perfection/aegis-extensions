@@ -80,6 +80,10 @@ test('a row opens the project charts; the period buttons refetch', async () => {
     assert.equal(charts, 6);
     await page.click('#deploy-performance-pane [data-days="90"]');
     await page.waitForFunction(() => document.querySelector('#deploy-performance-pane [data-days="90"]').getAttribute('aria-pressed') === 'true', { timeout: 5000 });
+    // The button is pressed before the refetched days are drawn: wait for the
+    // redraw rather than reading the pane in between.
+    await page.waitForSelector('#deploy-performance-pane table.dep-perf-table', { timeout: 5000 })
+      .catch(() => null);
     assert.deepEqual(asked, ['30', '90']);
     assert.ok(await page.$('#deploy-performance-pane table.dep-perf-table'), 'a table view of the days');
   } finally { await close(); }
