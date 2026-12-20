@@ -176,7 +176,12 @@ function confineTls(tenantPaths, paths, opts) {
 
         const bytes = {};
         for (const f of fields) {
-            const b = fs.readFileSync(fds[f]);
+            let b;
+            try {
+                b = fs.readFileSync(fds[f]);
+            } catch (e) {
+                return { ok: false, field: f, reason: 'unreadable', errno: errnoOf(e) };
+            }
             if (b.length > MAX_FILE_BYTES) return { ok: false, field: f, reason: 'unreadable', errno: 'EFBIG' };
             bytes[f] = b;
         }
