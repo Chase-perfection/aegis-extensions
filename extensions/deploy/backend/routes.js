@@ -1434,6 +1434,16 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return res.status(status).json(Object.assign({ success: false, runId: run.id }, payload));
         };
 
+        // A method sent with the request is checked before anything else, and
+        // never normalised. Unknown, or anything but the exact string, refuses:
+        // read as empty, the manifest below would fill it in, and read as `none`
+        // it would publish in clear a site that was meant to be closed. Before
+        // GitHub too, so the refusal names the real fault when GitHub is down.
+        if (body.auth !== undefined && body.auth !== null && body.auth !== ''
+            && (typeof body.auth !== 'string' || !authMethods.isKnown(body.auth))) {
+            return refuse(400, { error: 'bad_auth_method' });
+        }
+
         // One field instead of three. GitHub knows which installation can see a
         // repository and what the default branch is, so asking the operator for
         // either was asking them to look up something Aegis can read.
@@ -1515,7 +1525,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 app, installationId, repoFullName, deployManifest.FILE, branch);
             const read = deployManifest.parse(text);
             if (!read.ok) {
-                return refuse(400, { error: 'bad_deploy_manifest', detail: read.error });
+                // `code` names what in the file was refused, when the parser
+                // knows: `bad_auth_method` for a method this build cannot serve.
+                return refuse(400, Object.assign({ error: 'bad_deploy_manifest', detail: read.error },
+                    read.code ? { code: read.code } : {}));
             }
             if (read.present) {
                 const merged = deployManifest.merge(body, read.config);
@@ -1663,6 +1676,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // method usually comes from the repository's manifest, and refusing
             // would make that repository impossible to import. `startSiteFor`
             // generates a certificate for it when the site first starts.
+            // Checked again here, for any later path that fills `body.auth`
+            // after the check at the top of this handler.
+            if (!authMethods.isKnown(body.auth)) return refuse(400, { error: 'bad_auth_method' });
             draft.auth = authMethods.record(body.auth, [], {});
         }
 
@@ -1707,10 +1723,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // The listener starts only once files exist, so a failed first
             // deployment does not leave a port open on an empty folder.
             startSiteFor({ slug: req.tenant.slug, tenantPaths: req.tenantPaths, project: stored });
+            // The project as the list shows it, never the record: the record
+            // holds environment values and the GitHub identity it is read with.
             return res.json({
                 success: true,
                 runId: run.id,
-                project: Object.assign({}, stored, { url: siteUrl(req, stored) })
+                project: projectView(req, stored)
             });
         } catch (e) {
             // deployNow recorded the attempt and left `current` untouched. A first
@@ -1987,7 +2005,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 success: true,
                 runId: run.id,
                 branch,
-                project: Object.assign({}, stored, { url: siteUrl(req, stored) })
+                // The view, as on creation. `sourceVisible` passed above, so
+                // it keeps the repository and the branch.
+                project: projectView(req, stored)
             });
         } catch (e) {
             const reason = e.reason || 'deploy_failed';

@@ -47,6 +47,11 @@ const PATH_KEYS = ['rootDir', 'outputDir', 'dbFile', 'migrationsDir'];
  * stays in the Authentication tab.
  */
 const ENUM_KEYS = ['auth'];
+/**
+ * The code a refusal of each enumerated key carries, beside its sentence, so
+ * the create route can name what was refused without reading the text.
+ */
+const ENUM_CODES = { auth: 'bad_auth_method' };
 const KNOWN = COMMAND_KEYS.concat(PATH_KEYS).concat(ENUM_KEYS);
 
 /**
@@ -91,10 +96,10 @@ function parse(text) {
     for (const key of KNOWN) {
         if (!(key in raw) || raw[key] === null) continue;
         if (typeof raw[key] !== 'string') {
-            return {
+            return Object.assign({
                 ok: false, present: true, config: {}, unsupported: [],
                 error: `${key} must be a string`
-            };
+            }, ENUM_KEYS.includes(key) ? { code: ENUM_CODES[key] } : {});
         }
         const value = raw[key].trim();
         if (!value) continue;                    // declared empty is declared nothing
@@ -107,7 +112,8 @@ function parse(text) {
         if (ENUM_KEYS.includes(key) && !authMethods.isKnown(value)) {
             return {
                 ok: false, present: true, config: {}, unsupported: [],
-                error: `auth must be one of ${authMethods.METHODS.join(', ')}`
+                error: `auth must be one of ${authMethods.METHODS.join(', ')}`,
+                code: ENUM_CODES[key]
             };
         }
         if (PATH_KEYS.includes(key)) {

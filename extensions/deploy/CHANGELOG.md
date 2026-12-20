@@ -24,6 +24,16 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   repository's short name in its name and id.
 - A project recorded before `createdBy` existed keeps its source open to
   administrators, and the log says so.
+- Creating a project and changing its branch answer with the same view as
+  the list, no longer the stored record with its environment values and
+  GitHub identity.
+- A create request whose `auth` is not a method this build serves is
+  refused with `bad_auth_method` before GitHub is asked, instead of being
+  stored. A value that is not the exact string is refused too, never filled
+  in from `aegis.deploy.json`.
+- An unknown or non-string `auth` in `aegis.deploy.json` still refuses with
+  `bad_deploy_manifest`, and the answer now carries
+  `code: "bad_auth_method"`.
 
 ## 0.2.25
 

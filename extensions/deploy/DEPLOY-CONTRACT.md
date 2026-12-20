@@ -278,6 +278,7 @@ no index in any folder.
 | `github_unreachable` | Aegis could not reach github.com | Check outbound HTTPS from the host |
 | `branch_gone` | The branch or repository disappeared | Recreate it or point the project elsewhere |
 | `bad_deploy_manifest` | The `aegis.deploy.json` in that branch will not parse | Fix the JSON, or remove the file |
+| `bad_auth_method` | The `auth` sent in the create request is not a method this build serves | Send `none` or `ldap`, or leave it out and choose in the Authentication tab |
 | `preview_settings_fixed` | A preview's build settings are its parent's | Change them on the project it branches from |
 
 ## What the served directory must contain
@@ -412,7 +413,10 @@ the resource grants -- stays in the Authentication tab: a repository naming the
 colleagues who may read the site it produces would be a grant written by
 whoever can push to it. `aegis.access.json` already draws that line, and this
 follows it. A method this build does not implement refuses the file rather than
-serving the site open.
+serving the site open. At creation that refusal is `bad_deploy_manifest` with
+`code: "bad_auth_method"` beside it, for an unknown method and for an `auth`
+that is not a string alike; the run closes on `bad_deploy_manifest` and no
+project is written.
 
 **A start command still needs the host to allow processes.** The manifest is the
 tenant's half; `AEGIS_DEPLOY_RUNTIME` and a provisioned runtime account are the
@@ -597,6 +601,10 @@ why `bad_repo_url` reads on the console rather than only in the response.
 `POST /api/deploy/projects` and `.../redeploy` accept a `runId` in the body. The
 browser mints it before it sends the request, because those routes answer only
 when the deployment is over and the console has to open before that.
+
+The create answer and the `POST .../branch` answer carry the project as
+`GET /api/deploy/projects` shows it, never the stored record: no environment
+values, no GitHub user or installation, no authentication record.
 
 ## Dependencies the build skips
 

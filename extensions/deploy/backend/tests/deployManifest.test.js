@@ -130,6 +130,18 @@ test('a method nobody implements refuses rather than opening the site', () => {
     const r = manifest.parse(JSON.stringify({ auth: 'saml' }));
     assert.strictEqual(r.ok, false);
     assert.match(r.error, /auth/);
+    assert.strictEqual(r.code, 'bad_auth_method');
+});
+
+test('an auth that is not a string carries the same code', () => {
+    const r = manifest.parse('{"auth":5}');
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.code, 'bad_auth_method');
+
+    // Only a method has a code of its own: any other key keeps the bare refusal.
+    const other = manifest.parse('{"buildCmd":5}');
+    assert.strictEqual(other.ok, false);
+    assert.ok(!('code' in other), 'a key that is not a method was given a code');
 });
 
 test('a branch cannot name who is allowed in', () => {
