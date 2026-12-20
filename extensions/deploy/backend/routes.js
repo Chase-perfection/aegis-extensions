@@ -64,6 +64,7 @@ const siteNotices = require('./siteNotices');
 const { shareableHost } = require('./siteAddress');
 const accessPolicy = require('./accessPolicy');
 const ownership = require('./ownership');
+const memberView = require('./memberView');
 const previews = require('./previews');
 const selfSignedCert = require('./selfSignedCert');
 const caDistribution = require('./caDistribution');
@@ -1246,14 +1247,28 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
     const sourceVisible = (req, p) => ownership.canSeePrivate(req.user, p,
         (id) => projectStore.getProject(req.tenantPaths, id));
 
+    /**
+     * Whether this request's user is an administrator of the tenant, asked of
+     * the same role check every admin route runs. See memberView.js.
+     */
+    const isAdmin = memberView.adminCheck(requireRole);
+
+    /**
+     * A project as this user may see it. A member gets the site and its state
+     * and none of its configuration, `configVisible: false` telling the page
+     * the fields are hidden rather than empty.
+     */
     const projectView = (req, p) => {
         const mine = sourceVisible(req, p);
-        return projectFields(req, p, {
+        const admin = isAdmin(req);
+        const full = projectFields(req, p, {
             sourceVisible: mine,
+            configVisible: admin,
             repoFullName: mine ? p.repoFullName : null,
             branch: mine ? p.branch : null,
             rootDir: mine ? (p.rootDir || null) : null
         });
+        return admin ? full : memberView.memberProjectView(full);
     };
 
     const projectFields = (req, p, source) => ({
@@ -2047,11 +2062,18 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * preview itself, so it disappears for anyone but the source owner. A run
      * whose project is gone is shown without either, since no record is left
      * to say whose it was.
+     *
+     * The console is build configuration too, so a member never reads it, the
+     * project's own creator included: the role comes before `createdBy`. A
+     * member who owns the source still reads the runs of their previews, in
+     * the member view, since the list shows them those previews.
      */
     const runView = (req, view) => {
         const project = projectStore.getProject(req.tenantPaths, view.projectId);
-        if (project && sourceVisible(req, project)) return view;
-        if (project && project.parentId) return null;
+        const mine = !!project && sourceVisible(req, project);
+        if (project && project.parentId && !mine) return null;
+        if (!isAdmin(req)) return memberView.memberRunView(view, project ? project.name : null);
+        if (mine) return view;
         return Object.assign({}, view, {
             branch: null,
             lines: [],
@@ -2833,8 +2855,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * There is no route that reads a value back. See `projectEnv.js`: the
      * values are encrypted with the machine key and the only thing that
      * decrypts them is a build, for the length of that build.
+     *
+     * Admin only, like the writes below: the names are configuration. The role
+     * is checked before the id, so a member learns nothing about which
+     * projects exist.
      */
-    router.get('/api/deploy/projects/:id/env', requireOptIn, (req, res) => {
+    router.get('/api/deploy/projects/:id/env', requireOptIn, requireRole('admin'), (req, res) => {
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_project' });
         }
@@ -3175,8 +3201,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * Together because the page renders them as one panel: a site cannot be
      * protected without a directory, and a directory with no protected site is
      * the state the operator is about to leave.
+     *
+     * Admin only, like `/auth/suggest`: it names the people and groups let in
+     * to each site and describes the directory.
      */
-    router.get('/api/deploy/auth', requireOptIn, (req, res) => {
+    router.get('/api/deploy/auth', requireOptIn, requireRole('admin'), (req, res) => {
         const sites = projectStore.listProjects(req.tenantPaths)
             .filter((p) => !p.parentId || sourceVisible(req, p)).map((p) => ({
             id: p.id,

@@ -4,6 +4,17 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- A member who is not an administrator sees each site and its state, and
+  none of its configuration: `GET /api/deploy/projects` gives them an allow
+  list of fields, `tls` cut to `{ enabled }`, and `configVisible: false`
+  (`true` for an administrator). The people let in, the TLS paths, the build
+  commands, the notices, the storage, the outbound access and the usage goal
+  are for administrators.
+- `GET /api/deploy/projects/:id/env` and `GET /api/deploy/auth` are admin
+  only. A member gets `403 forbidden`, before the project id is looked at.
+- A member reads a run without its console: no log lines, no stage detail,
+  no branch, no `needs`. This holds for the creator of the project too, while
+  they are not an administrator.
 - A project has a source side and a site side. Its creator alone sees the
   repository, its branches, its previews and the clone log, and alone changes
   the branch or opens a preview; other administrators get `private_to_owner`.
