@@ -1678,7 +1678,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // generates a certificate for it when the site first starts.
             // Checked again here, for any later path that fills `body.auth`
             // after the check at the top of this handler.
-            if (!authMethods.isKnown(body.auth)) return refuse(400, { error: 'bad_auth_method' });
+            if (typeof body.auth !== 'string' || !authMethods.isKnown(body.auth)) {
+                return refuse(400, { error: 'bad_auth_method' });
+            }
             draft.auth = authMethods.record(body.auth, [], {});
         }
 
