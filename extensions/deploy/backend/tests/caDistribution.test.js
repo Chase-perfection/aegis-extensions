@@ -180,7 +180,7 @@ test('a site certificate needs no restart while its authority is valid, and is r
     await certMaintenance.maintainTenant({ slug, tenantPaths: tp, restartSite, action: 'switch' });
     assert.deepStrictEqual(restarted, ['site-a']);
     const ca = ssc.maintainCa(tp, noProtect).current.cert;
-    assert.strictEqual(ssc.needsRenewal(projectStore.getProject(tp, 'site-a').tls.certFile, ca), false);
+    assert.strictEqual(ssc.needsRenewal(tp, projectStore.getProject(tp, 'site-a').tls.certFile, ca), false);
 });
 
 /* ---------- routes ---------- */

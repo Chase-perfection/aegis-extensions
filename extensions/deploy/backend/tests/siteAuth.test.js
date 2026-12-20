@@ -1893,10 +1893,12 @@ test('dropSessionsFor closes only the named user, and listSessions never shows a
  * belongs in this tree even when gitignored, and `node:crypto` cannot issue an
  * X.509 certificate. When openssl is not on the path the tests that need a
  * handshake skip rather than fail. Paths and not PEM, because `tlsOptionsFor`
- * reads files.
+ * reads files, and under the tenant folder `root`, the only place it reads
+ * them from.
  */
-function selfSignedFiles() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-site-tls-'));
+function selfSignedFiles(root) {
+    const dir = path.join(root, 'deploy', 'own');
+    fs.mkdirSync(dir, { recursive: true });
     const keyFile = path.join(dir, 'key.pem');
     const certFile = path.join(dir, 'cert.pem');
     const run = spawnSync('openssl', [
@@ -2009,10 +2011,12 @@ function siteFixture(slug, projectId, extra, contents) {
  * The state a renewal leaves behind when the file is read mid-write, and the
  * one no fixture built from openssl can produce. Every other bad-TLS case in
  * this file is missing a file, so on its own it only ever proves the ENOENT
- * path and leaves the parse untested.
+ * path and leaves the parse untested. Under the tenant folder `root`, so that
+ * what is tested is the parse and not the folder rule.
  */
-function garbageCertFiles(t) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-site-tls-junk-'));
+function garbageCertFiles(t, root) {
+    const dir = path.join(root, 'deploy', 'own');
+    fs.mkdirSync(dir, { recursive: true });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const certFile = path.join(dir, 'cert.pem');
     const keyFile = path.join(dir, 'key.pem');
@@ -2063,19 +2067,21 @@ test('tls: an enabled record missing a path is incomplete rather than plain', ()
 });
 
 test('tls: a certificate path that is not on disk throws where the operator is looking', (t) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-site-tls-gone-'));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const tenantPaths = newTenant();
+    t.after(() => fs.rmSync(tenantPaths.root, { recursive: true, force: true }));
+    const dir = path.join(tenantPaths.root, 'deploy', 'own');
+    fs.mkdirSync(dir, { recursive: true });
     const certFile = path.join(dir, 'cert.pem');
     const keyFile = path.join(dir, 'key.pem');
 
     assert.throws(
-        () => siteServer.tlsOptionsFor({ tls: { enabled: true, certFile, keyFile } }),
+        () => siteServer.tlsOptionsFor({ tls: { enabled: true, certFile, keyFile } }, tenantPaths),
         (e) => e.code === 'ENOENT');
 
     // A key missing on its own is caught too, not only the pair.
     fs.writeFileSync(certFile, 'not really a certificate', 'utf8');
     assert.throws(
-        () => siteServer.tlsOptionsFor({ tls: { enabled: true, certFile, keyFile } }),
+        () => siteServer.tlsOptionsFor({ tls: { enabled: true, certFile, keyFile } }, tenantPaths),
         (e) => e.code === 'ENOENT');
 });
 
@@ -2083,10 +2089,12 @@ test('tls: a site whose certificate will not load does not come up in clear', as
     muteErrors(t);
     const slug = 'tenant-tls-bad';
     const port = await freePort();
-    const missing = path.join(os.tmpdir(), 'aegis-no-such-cert.pem');
-    const { tenantPaths, project } = siteFixture(slug, 'tlsbad', {
-        port, tls: { enabled: true, certFile: missing, keyFile: missing }
-    }, 'this must never be served');
+    const { tenantPaths, project } = siteFixture(slug, 'tlsbad', { port }, 'this must never be served');
+    // Inside the tenant folder, so this stays a test of a missing file and not
+    // of the folder rule.
+    const missing = path.join(tenantPaths.root, 'deploy', 'own', 'aegis-no-such-cert.pem');
+    project.tls = { enabled: true, certFile: missing, keyFile: missing };
+    projectStore.saveProject(tenantPaths, project);
     t.after(() => siteServer.stopSiteFor(slug, 'tlsbad'));
 
     const server = siteServer.startSiteFor({ slug, tenantPaths, project });
@@ -2101,14 +2109,15 @@ test('tls: a site whose certificate will not load does not come up in clear', as
 });
 
 test('tls: a readable certificate that is not PEM is refused, not handed to the server', (t) => {
-    const bad = garbageCertFiles(t);
+    const tenantPaths = newTenant();
+    const bad = garbageCertFiles(t, tenantPaths.root);
     // Both files are present and both read. If this test ever passes on an
     // ENOENT the fixture has broken and the parse is going untested again.
     assert.ok(fs.existsSync(bad.certFile) && fs.existsSync(bad.keyFile));
 
     let thrown = null;
     try {
-        siteServer.tlsOptionsFor({ tls: { enabled: true, certFile: bad.certFile, keyFile: bad.keyFile } });
+        siteServer.tlsOptionsFor({ tls: { enabled: true, certFile: bad.certFile, keyFile: bad.keyFile } }, tenantPaths);
     } catch (e) {
         thrown = e;
     }
@@ -2121,12 +2130,12 @@ test('tls: a readable certificate that is not PEM is refused, not handed to the 
 
 test('tls: a readable but unparseable certificate leaves the site down, not in clear', async (t) => {
     muteErrors(t);
-    const bad = garbageCertFiles(t);
     const slug = 'tenant-tls-junk';
     const port = await freePort();
-    const { tenantPaths, project } = siteFixture(slug, 'tlsjunk', {
-        port, tls: { enabled: true, certFile: bad.certFile, keyFile: bad.keyFile }
-    }, 'this must never be served');
+    const { tenantPaths, project } = siteFixture(slug, 'tlsjunk', { port }, 'this must never be served');
+    const bad = garbageCertFiles(t, tenantPaths.root);
+    project.tls = { enabled: true, certFile: bad.certFile, keyFile: bad.keyFile };
+    projectStore.saveProject(tenantPaths, project);
     t.after(() => siteServer.stopSiteFor(slug, 'tlsjunk'));
 
     // Not a throw either: an exception escaping here is what took the whole of
@@ -2140,16 +2149,15 @@ test('tls: a readable but unparseable certificate leaves the site down, not in c
 });
 
 test('tls: a valid certificate serves the site over https and nothing over http', async (t) => {
-    const pair = selfSignedFiles();
+    const slug = 'tenant-tls-ok';
+    const port = await freePort();
+    const { tenantPaths, project, bytes } = siteFixture(slug, 'tlsok', { port }, '<h1>served over tls</h1>');
+    const pair = selfSignedFiles(tenantPaths.root);
     if (!pair) return t.skip('openssl is not available to build a test certificate');
     t.after(() => fs.rmSync(pair.dir, { recursive: true, force: true }));
     muteErrors(t);
-
-    const slug = 'tenant-tls-ok';
-    const port = await freePort();
-    const { tenantPaths, project, bytes } = siteFixture(slug, 'tlsok', {
-        port, tls: { enabled: true, certFile: pair.certFile, keyFile: pair.keyFile }
-    }, '<h1>served over tls</h1>');
+    project.tls = { enabled: true, certFile: pair.certFile, keyFile: pair.keyFile };
+    projectStore.saveProject(tenantPaths, project);
     t.after(() => siteServer.stopSiteFor(slug, 'tlsok'));
 
     const server = siteServer.startSiteFor({ slug, tenantPaths, project });
@@ -2266,8 +2274,8 @@ test('restart: switching a running site to a certificate that will not load stop
     // listening, rather than leave the plain listener up under an https label.
     project.tls = {
         enabled: true,
-        certFile: path.join(os.tmpdir(), 'aegis-absent.pem'),
-        keyFile: path.join(os.tmpdir(), 'aegis-absent.key')
+        certFile: path.join(tenantPaths.root, 'deploy', 'own', 'aegis-absent.pem'),
+        keyFile: path.join(tenantPaths.root, 'deploy', 'own', 'aegis-absent.key')
     };
     const restarted = await siteServer.restartSiteFor({ slug, tenantPaths, project });
     assert.strictEqual(restarted, null);
@@ -2277,14 +2285,13 @@ test('restart: switching a running site to a certificate that will not load stop
 });
 
 test('restart: a running site can be switched from http to https on its port', async (t) => {
-    const pair = selfSignedFiles();
-    if (!pair) return t.skip('openssl is not available to build a test certificate');
-    t.after(() => fs.rmSync(pair.dir, { recursive: true, force: true }));
-    muteErrors(t);
-
     const slug = 'tenant-restart-https';
     const port = await freePort();
     const { tenantPaths, project, bytes } = siteFixture(slug, 'restarthttps', { port }, 'now encrypted');
+    const pair = selfSignedFiles(tenantPaths.root);
+    if (!pair) return t.skip('openssl is not available to build a test certificate');
+    t.after(() => fs.rmSync(pair.dir, { recursive: true, force: true }));
+    muteErrors(t);
     t.after(() => siteServer.stopSiteFor(slug, 'restarthttps'));
 
     const plainServer = siteServer.startSiteFor({ slug, tenantPaths, project });
@@ -2305,10 +2312,10 @@ test('restart: a running site can be switched from http to https on its port', a
 
 test('restart: an unparseable new certificate settles the restart instead of hanging it', async (t) => {
     muteErrors(t);
-    const bad = garbageCertFiles(t);
     const slug = 'tenant-restart-junk';
     const port = await freePort();
     const { tenantPaths, project } = siteFixture(slug, 'restartjunk', { port }, 'plain for now');
+    const bad = garbageCertFiles(t, tenantPaths.root);
     t.after(() => siteServer.stopSiteFor(slug, 'restartjunk'));
 
     const plainServer = siteServer.startSiteFor({ slug, tenantPaths, project });

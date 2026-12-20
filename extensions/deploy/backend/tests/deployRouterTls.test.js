@@ -62,6 +62,8 @@ function get(port, host, url) {
 
 test('a plain router sends a protected site with its own HTTPS port there, and 503s one without', async (t) => {
     const auth = { method: 'ldap', enabled: true, audience: 'directory', allowedGroups: [], allowedUsers: [], grants: {} };
+    // Paths outside the tenant folder on purpose, and harmless: the router reads
+    // only whether the record serves securely and opens no certificate file.
     projectStore.saveProject(pathsFor('acme'), {
         id: 'with-tls', name: 'with-tls', port: 4321, hostname: 'app.corp.local', auth,
         tls: { enabled: true, certFile: 'C:\\certs\\site.pem', keyFile: 'C:\\certs\\site.key' }

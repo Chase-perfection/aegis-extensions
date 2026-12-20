@@ -113,7 +113,7 @@ test('rotation: successor published two years ahead, switch one year ahead, old 
     const leaf = ssc.generate({ dns: ['localhost'], ips: ['127.0.0.1'] }, a.current, new Date(tSwitch - 10 * DAY));
     const leafFile = path.join(tp.root, 'site.crt');
     fs.writeFileSync(leafFile, leaf.cert);
-    assert.strictEqual(ssc.needsRenewal(leafFile, s.current.cert, tSwitch), true);
+    assert.strictEqual(ssc.needsRenewal(tp, leafFile, s.current.cert, tSwitch), true);
 
     ssc.maintainCa(tp, opts({ now: tSwitch + 31 * DAY }));
     assert.strictEqual(roles(tp, tSwitch + 31 * DAY), 'current');
@@ -226,15 +226,19 @@ test('a generated certificate that is gone or near its end is renewed', () => {
     assert.strictEqual(ssc.ensureFor(tp, project, opts()), true, 'enabled and missing renews');
     assert.notStrictEqual(fs.readFileSync(project.tls.certFile, 'utf8'), first);
     const ca = ssc.caCertificate(tp);
-    assert.strictEqual(ssc.needsRenewal(project.tls.certFile, ca, Date.now() + (ssc.VALID_DAYS - 10) * 86400000), true);
-    assert.strictEqual(ssc.needsRenewal(project.tls.certFile, ca), false);
+    assert.strictEqual(ssc.needsRenewal(tp, project.tls.certFile, ca, Date.now() + (ssc.VALID_DAYS - 10) * 86400000), true);
+    assert.strictEqual(ssc.needsRenewal(tp, project.tls.certFile, ca), false);
 });
 
 test('the operator\'s own certificate is never replaced, only switched on', () => {
     const tp = tmpTenant();
-    const project = { id: 'site-e', tls: { enabled: false, certFile: 'C:\\own\\c.crt', keyFile: 'C:\\own\\c.key' } };
+    // Under the tenant folder, where an own pair has to live. Not written: a
+    // missing file is switched on all the same, and fails when the site starts.
+    const certFile = path.join(tp.root, 'deploy', 'own', 'c.crt');
+    const keyFile = path.join(tp.root, 'deploy', 'own', 'c.key');
+    const project = { id: 'site-e', tls: { enabled: false, certFile, keyFile } };
     assert.strictEqual(ssc.ensureFor(tp, project, opts({ gated: true })), true);
-    assert.deepStrictEqual(project.tls, { enabled: true, certFile: 'C:\\own\\c.crt', keyFile: 'C:\\own\\c.key' });
+    assert.deepStrictEqual(project.tls, { enabled: true, certFile, keyFile });
     assert.strictEqual(ssc.ensureFor(tp, project, opts({ gated: true })), false);
     assert.strictEqual(ssc.caCertificate(tp), null, 'no authority made for an own certificate');
 });

@@ -329,10 +329,18 @@ async function scaffold(t, {
         });
     }
 
+    // The site reads its pair from under the tenant folder only. Copies, not
+    // hard links: a file with a second name is refused.
+    const own = path.join(dir, 'deploy', 'own');
+    fs.mkdirSync(own, { recursive: true });
+    const siteTls = { certFile: path.join(own, 'site-cert.pem'), keyFile: path.join(own, 'site-key.pem') };
+    fs.copyFileSync(TLS_PAIR.certFile, siteTls.certFile);
+    fs.copyFileSync(TLS_PAIR.keyFile, siteTls.keyFile);
+
     const port = await freePort();
     const project = {
         id: 'demo', name: 'Demo Site', port,
-        tls: Object.assign({ enabled: true }, TLS_PAIR),
+        tls: Object.assign({ enabled: true }, siteTls),
         auth: { enabled: protectedSite, allowedGroups: allowedGroups || [] }
     };
     projectStore.saveProject(tenantPaths, project);

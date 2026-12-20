@@ -105,13 +105,17 @@ function request(id, body) {
  * A project on disk, with whatever auth record the test needs.
  *
  * It carries a TLS switch by default, because a protected site is refused
- * without one; a test about that refusal passes `tls` as `null`.
+ * without one; a test about that refusal passes `tls` as `null`. The paths are
+ * under the tenant folder, where a named pair has to live, and name no file.
  */
+const OWN_CERT = path.join(pathsFor('acme').root, 'deploy', 'own', 'site.pem');
+const OWN_KEY = path.join(pathsFor('acme').root, 'deploy', 'own', 'site.key');
+
 function makeProject(id, auth, tls) {
     const record = {
         id, name: id, port: 3081, repoUrl: 'https://github.com/acme/' + id, auth
     };
-    record.tls = tls === undefined ? { enabled: true, certFile: 'C:\\certs\\site.pem', keyFile: 'C:\\certs\\site.key' } : tls;
+    record.tls = tls === undefined ? { enabled: true, certFile: OWN_CERT, keyFile: OWN_KEY } : tls;
     if (record.tls === null) delete record.tls;
     projectStore.saveProject(pathsFor('acme'), record);
     return id;
@@ -426,11 +430,13 @@ test('tls: a directory login on a project without TLS turns HTTPS on with a gene
 });
 
 test('tls: a login on a project whose own certificate is switched off switches it back on, untouched', async () => {
-    const id = makeIdleProject('tls-off', { enabled: false, certFile: 'C:\\c.pem', keyFile: 'C:\\k.pem' });
+    const certFile = path.join(pathsFor('acme').root, 'deploy', 'own', 'c.pem');
+    const keyFile = path.join(pathsFor('acme').root, 'deploy', 'own', 'k.pem');
+    const id = makeIdleProject('tls-off', { enabled: false, certFile, keyFile });
     const answer = await call(AUTH_ROUTE, request(id, { method: 'ldap', allowedGroups: ['Ops'] }));
     assert.equal(answer.status, 200);
     assert.deepEqual(projectStore.getProject(pathsFor('acme'), id).tls,
-        { enabled: true, certFile: 'C:\\c.pem', keyFile: 'C:\\k.pem' });
+        { enabled: true, certFile, keyFile });
 });
 
 test('tls: the legacy enabled body gets HTTPS the same way', async () => {
