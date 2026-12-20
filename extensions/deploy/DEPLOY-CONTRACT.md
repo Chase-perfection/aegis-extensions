@@ -144,8 +144,9 @@ For administrators only:
   it asked to install. The role comes before the creator here: the person who
   connected a project reads its console only while they are an administrator.
 
-A member asking an admin-only route gets `403 forbidden` before the project id
-is looked at, so the answer says nothing about which projects exist.
+A member asking an admin-only route gets `403 forbidden`. One exception
+remains: a preview of a source the member cannot see answers `404`, because
+the preview guard runs before the role check, so its id can be confirmed.
 
 ## Access to the repository
 

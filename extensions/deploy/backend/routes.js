@@ -2856,9 +2856,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * values are encrypted with the machine key and the only thing that
      * decrypts them is a build, for the length of that build.
      *
-     * Admin only, like the writes below: the names are configuration. The role
-     * is checked before the id, so a member learns nothing about which
-     * projects exist.
+     * Admin only, like the writes below: the names are configuration. The
+     * preview guard runs first, so a hidden preview still answers 404.
      */
     router.get('/api/deploy/projects/:id/env', requireOptIn, requireRole('admin'), (req, res) => {
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
