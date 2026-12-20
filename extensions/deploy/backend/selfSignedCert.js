@@ -20,6 +20,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { confineTls } = require('./tlsPath');
 
 /**
  * 825 days: the longest validity Apple platforms accept for a TLS certificate
@@ -447,10 +448,16 @@ function caCertificate(tenantPaths) {
  * Whether the generated site certificate at `certFile` must be made again:
  * missing, unreadable, within 30 days of its end, or not signed by `caCert`
  * (the 0.2.18 self-signed ones, or an authority that was replaced).
+ *
+ * Read through `confineTls`, like every TLS file a record names. A file outside
+ * the tenant folder is never renewed here: the site stays stopped by
+ * `startSiteFor`, and the maintenance pass does not restart it every round.
  */
-function needsRenewal(certFile, caCert, now = Date.now()) {
+function needsRenewal(tenantPaths, certFile, caCert, now = Date.now()) {
+    const v = confineTls(tenantPaths, { certFile });
+    if (!v.ok) return v.reason === 'unreadable';
     try {
-        const x = new crypto.X509Certificate(fs.readFileSync(certFile));
+        const x = new crypto.X509Certificate(v.bytes.certFile);
         if (Date.parse(x.validTo) - now < RENEW_BEFORE_MS) return true;
         return !caCert || !x.verify(new crypto.X509Certificate(caCert).publicKey);
     } catch (_) {
@@ -466,11 +473,23 @@ function needsRenewal(certFile, caCert, now = Date.now()) {
  * operator turned HTTPS on without naming files (`want`). A certificate the
  * operator named is only ever switched on, never replaced; one Aegis made is
  * made again when `needsRenewal` says so.
+ *
+ * A named pair outside the tenant folder throws `tls_path_outside_tenant`
+ * before anything is switched on, made or saved: the record is left as it is,
+ * and the caller refuses (the routes) or keeps the site down (`startSiteFor`).
+ * The pair is read to find that out, so a hard link is caught here too. A file
+ * that is only missing does not throw, as before.
  */
 function ensureFor(tenantPaths, project, { gated = false, want = false, extraNames = [], protectKey = defaultProtect, save } = {}) {
     const t = project.tls || {};
     if (t.enabled !== true && !gated && !want) return false;
     const named = !!(t.certFile && t.keyFile);
+    if (named) {
+        const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile });
+        if (!v.ok && v.reason !== 'unreadable') {
+            throw Object.assign(new Error('TLS path outside the tenant folder'), { code: 'tls_path_outside_tenant' });
+        }
+    }
     if (named && t.generated !== true) {
         if (t.enabled === true) return false;
         project.tls = Object.assign({}, t, { enabled: true });
@@ -478,7 +497,7 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
         return true;
     }
     const ca = loadOrCreateCa(tenantPaths, { protectKey });
-    if (named && !needsRenewal(t.certFile, ca.cert)) {
+    if (named && !needsRenewal(tenantPaths, t.certFile, ca.cert)) {
         if (t.enabled === true) return false;
         project.tls = Object.assign({}, t, { enabled: true });
         if (save) save(project);

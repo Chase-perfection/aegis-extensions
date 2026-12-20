@@ -21,7 +21,8 @@
  * A site can be served over TLS instead, and that is what makes the guard in
  * `siteAuth.js` worth calling secure: without it the password typed into the
  * login form and the session cookie it returns both cross the network in clear.
- * `project.tls` carries a switch and the paths to a certificate and a key. See
+ * `project.tls` carries a switch and the paths to a certificate and a key, which
+ * must lie under the tenant's folder. See
  * `tlsOptionsFor` for why paths and not stored PEM, and `startSiteFor` for why
  * a certificate that will not load stops the site instead of downgrading it.
  *
@@ -56,6 +57,7 @@ const siteNotices = require('./siteNotices');
 const runtime = require('./runtime');
 const firewall = require('./firewall');
 const selfSignedCert = require('./selfSignedCert');
+const { confineTls } = require('./tlsPath');
 const usageService = require('./usageService');
 const { PROBE_HEADER } = require('./healthProbe');
 
@@ -698,11 +700,17 @@ function handle(req, res, ctx) {
  * form. It also keeps a private key out of the tenant's JSON, out of backups of
  * it, and out of every route that reads a project record.
  *
+ * Those paths are confined to the folder of the site's tenant and read by
+ * `tlsPath.confineTls` only, never opened here: this process runs as
+ * LocalSystem, and a path stored by one tenant must not make it serve the key
+ * of another. A path outside throws `tls_path_outside_tenant`, with no path in
+ * the message.
+ *
  * Throws rather than returning null when a path will not read, or when what it
  * reads is not a usable certificate and key. The caller turns that into a site
  * that does not start: see `startSiteFor`.
  */
-function tlsOptionsFor(project) {
+function tlsOptionsFor(project, tenantPaths) {
     const t = project && project.tls;
     if (!t || t.enabled !== true) return null;
     if (!t.certFile || !t.keyFile) {
@@ -711,7 +719,16 @@ function tlsOptionsFor(project) {
     }
     // Read now, not at first request: a bad path must fail at startup where the
     // operator is looking, not on the first visitor.
-    const options = { cert: fs.readFileSync(t.certFile), key: fs.readFileSync(t.keyFile) };
+    const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile });
+    if (!v.ok) {
+        if (v.reason === 'unreadable') {
+            throw Object.assign(new Error(`the HTTPS ${v.field === 'keyFile' ? 'key' : 'certificate'} could not be read`),
+                { code: v.errno || 'ENOENT' });
+        }
+        throw Object.assign(new Error('HTTPS certificate outside the tenant folder'),
+            { code: 'tls_path_outside_tenant' });
+    }
+    const options = { cert: v.bytes.certFile, key: v.bytes.keyFile };
 
     // Readable is not the same as usable. `https.createServer` parses the PEM in
     // its constructor and throws synchronously on anything malformed, and the
@@ -790,6 +807,15 @@ function isServing(slug, projectId) {
 }
 
 /**
+ * A site whose certificate or key is outside its tenant folder: one line, no
+ * path in it, and no listener of either kind.
+ */
+function refuseOutside(slug, projectId) {
+    console.error(`[Deploy] ${slug}: ${projectId} HTTPS certificate outside the tenant folder, site not started`);
+    return null;
+}
+
+/**
  * Starts one project's listener, or leaves the running one alone.
  *
  * A deployment replaces the contents of `current` and never the path, so a
@@ -835,13 +861,18 @@ function startSiteFor({ slug, tenantPaths, project }) {
             console.log(`[Deploy] ${k}: HTTPS certificate generated at ${project.tls.certFile}`);
         }
     } catch (e) {
+        // Returned, not carried on: a protected site whose HTTPS is off on such
+        // a pair would otherwise reach `tlsOptionsFor`, get null for "plain",
+        // and open in clear.
+        if (e.code === 'tls_path_outside_tenant') return refuseOutside(slug, project.id);
         console.error(`[Deploy] ${k}: could not generate an HTTPS certificate: ${e.message}`);
     }
 
     let tlsOptions;
     try {
-        tlsOptions = tlsOptionsFor(project);
+        tlsOptions = tlsOptionsFor(project, tenantPaths);
     } catch (e) {
+        if (e.code === 'tls_path_outside_tenant') return refuseOutside(slug, project.id);
         console.error(`[Deploy] ${k}: HTTPS is on but the certificate could not be loaded, site not started: ${e.message}`);
         return null;
     }

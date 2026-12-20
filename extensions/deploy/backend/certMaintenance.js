@@ -39,7 +39,7 @@ async function maintainTenant({ slug, tenantPaths, restartSite, trustedRoot, now
     });
     entry.ca = { created: ca.created, prepared: ca.prepared, switched: ca.switched, error: ca.error || null };
     for (const project of projectStore.listProjects(tenantPaths).filter(usesGenerated)) {
-        if (!selfSignedCert.needsRenewal(project.tls.certFile, ca.current.cert, now)) continue;
+        if (!selfSignedCert.needsRenewal(tenantPaths, project.tls.certFile, ca.current.cert, now)) continue;
         try {
             await restartSite({ slug, tenantPaths, project });
             entry.restarted.push(project.id);

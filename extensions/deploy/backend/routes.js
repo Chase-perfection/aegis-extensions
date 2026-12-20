@@ -66,6 +66,7 @@ const accessPolicy = require('./accessPolicy');
 const ownership = require('./ownership');
 const previews = require('./previews');
 const selfSignedCert = require('./selfSignedCert');
+const { confineTls } = require('./tlsPath');
 const caDistribution = require('./caDistribution');
 const certMaintenance = require('./certMaintenance');
 const usageService = require('./usageService');
@@ -115,9 +116,6 @@ const MAX_USERS = 64;
 const MAX_USER_FIELD = 256;
 /** `S-1-` then decimal parts. Nothing else is a SID, and this text ends up in a file. */
 const SID_RE = /^S-1-\d{1,10}(-\d{1,10}){1,15}$/i;
-
-/** A filesystem path to a certificate or a key, as an operator may type it. */
-const MAX_PATH_LEN = 4096;
 
 /**
  * Whether every parenthesis in an LDAP filter is closed.
@@ -216,34 +214,6 @@ function parseLdapBody(body) {
 }
 
 /**
- * A certificate or key path, or null when the body is unfit.
- *
- * Absolute only. A relative path would resolve against the backend's working
- * directory, which is not where an operator thinks they are pointing, and the
- * mistake would only show as a site that will not start.
- *
- * Not confined to a per-tenant directory, and that is worth stating because it
- * looks like a tenant boundary being crossed. It is not one. Reaching this route
- * means Deploy is enabled on the host, and Deploy's whole entitlement is that a
- * tenant admin can have this machine clone a repository and run its build
- * command as the backend's user, which is LocalSystem on an installed server.
- * Anyone holding that can already read every file on the box. Naming one as a
- * certificate is strictly less than what they have, so a containment check here
- * would cost an operator the ability to point at wherever certbot or the
- * enterprise CA actually writes, and buy nothing.
- *
- * The gate that matters is the host opt-in, not this path. Nothing read here is
- * ever sent to a browser: a file that is not a usable certificate stops the
- * site, and the route answers with a fixed code.
- */
-function parseCertPath(value) {
-    const p = String(value === undefined || value === null ? '' : value).trim();
-    if (!p || p.length > MAX_PATH_LEN || CTRL_RE.test(p)) return null;
-    if (!path.isAbsolute(p)) return null;
-    return p;
-}
-
-/**
  * The group list a project is allowed to carry, or null when the body is unfit.
  *
  * Capped because this list is read on every request the site server gates, and
@@ -305,6 +275,17 @@ function tlsView(project) {
         keyFile: t.keyFile || '',
         generated: t.generated === true
     };
+}
+
+/** Whether a `confineTls` answer keeps a TLS path away for good, not only for now. */
+function outsideTenant(v) {
+    return !v.ok && (v.reason === 'form' || v.reason === 'outside');
+}
+
+/** The code `POST .../tls` answers for a path refused by its shape or its folder. */
+function certPathError(v) {
+    const which = v.field === 'keyFile' ? 'key' : 'cert';
+    return v.reason === 'form' ? `bad_${which}_path` : `${which}_path_outside_tenant`;
 }
 
 /** Whether a project record asks to be gated. Absent `auth` means "no". */
@@ -2978,11 +2959,13 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * created, so changing it restarts the site, and a certificate that will
      * not load leaves the site down rather than half-applied.
      *
-     * The paths are read by the backend process, so they are checked to be
-     * absolute and nothing more: this route is admin-only, and the operator who
-     * reaches it is the person who installed the certificate. Pointing it at a
-     * file that is not a certificate stops the site; it discloses nothing,
-     * because nothing on this path is ever sent to a browser.
+     * A file the operator names lives under the folder of this tenant, and not
+     * under a site's own folder (`deploy\sites\`), checked here before anything
+     * is saved and again on every read (`tlsPath.confineTls`). Builds and node
+     * servers run under restricted accounts, but the service that reads these
+     * files runs as LocalSystem: without the check, an admin of one tenant
+     * could name the key of another and have their site serve it, and the
+     * download route below would hand out the other tenant's certificate.
      */
     router.post('/api/deploy/projects/:id/tls', requireOptIn, requireRole('admin'), async (req, res) => {
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
@@ -3009,23 +2992,45 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         if (body.enabled && blank(body.certFile) && blank(body.keyFile)) {
             // No file named: Aegis makes one, or keeps the one it made, and
             // says where it is. The operator can still name their own later.
+            // A generated pair is kept only while it is inside the tenant
+            // folder. One that is not (data moved, record edited by hand) is
+            // dropped unread and a new one made: this is the way back for a
+            // site stopped by the check, without touching the old files.
             const prior = project.tls || {};
-            project.tls = prior.generated === true ? prior : null;
+            const keep = prior.generated === true && !outsideTenant(confineTls(req.tenantPaths,
+                { certFile: prior.certFile || '', keyFile: prior.keyFile || '' }, { read: false }));
+            project.tls = keep ? prior : null;
             try {
                 selfSignedCert.ensureFor(req.tenantPaths, project, {
                     want: true, extraNames: [normaliseHostname(project.hostname)]
                 });
             } catch (e) {
                 project.tls = prior;
+                if (e.code === 'tls_path_outside_tenant') {
+                    return res.status(400).json({ success: false, error: 'tls_path_outside_tenant' });
+                }
                 console.error(`[Deploy] ${req.tenant.slug}: ${req.params.id} certificate generation failed: ${e.message}`);
                 return res.status(500).json({ success: false, error: 'tls_generate_failed' });
             }
             tls = project.tls;
         } else if (body.enabled) {
-            const certFile = parseCertPath(body.certFile);
-            if (!certFile) return res.status(400).json({ success: false, error: 'bad_cert_path' });
-            const keyFile = parseCertPath(body.keyFile);
-            if (!keyFile) return res.status(400).json({ success: false, error: 'bad_key_path' });
+            // Read, and the bytes dropped: a file that is not there, or that is
+            // a second name for another tenant's key, is refused now rather than
+            // saved and found out when the site will not start.
+            // Both fields always go in, a missing one as '', so that it is
+            // refused as malformed rather than skipped.
+            const v = confineTls(req.tenantPaths, {
+                certFile: blank(body.certFile) ? '' : body.certFile,
+                keyFile: blank(body.keyFile) ? '' : body.keyFile
+            });
+            if (!v.ok) {
+                if (v.reason === 'unreadable') {
+                    return res.status(400).json({ success: false, error: 'tls_cert_unreadable', tls: tlsView(project) });
+                }
+                return res.status(400).json({ success: false, error: certPathError(v) });
+            }
+            const certFile = String(body.certFile).trim();
+            const keyFile = String(body.keyFile).trim();
             // Naming the files Aegis generated keeps them its own, so they are
             // still renewed; any other pair is the operator's and never touched.
             const prior = project.tls || {};
@@ -3034,11 +3039,22 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         } else {
             // Switching off keeps the paths, so turning it back on does not mean
             // typing them again. Only `enabled` decides whether they are used.
+            // A path sent is held to the same folder rule, and a refused one is
+            // refused, never quietly swapped for the old one. A file that is
+            // only missing is accepted: nothing reads a path that is off, and
+            // switching back on checks it again, read included.
             const prior = project.tls || {};
+            const sent = {};
+            if (!blank(body.certFile)) sent.certFile = body.certFile;
+            if (!blank(body.keyFile)) sent.keyFile = body.keyFile;
+            const v = confineTls(req.tenantPaths, sent, { read: false });
+            if (!v.ok && v.reason !== 'unreadable') {
+                return res.status(400).json({ success: false, error: certPathError(v) });
+            }
             tls = {
                 enabled: false,
-                certFile: parseCertPath(body.certFile) || prior.certFile || '',
-                keyFile: parseCertPath(body.keyFile) || prior.keyFile || ''
+                certFile: sent.certFile !== undefined ? String(sent.certFile).trim() : (prior.certFile || ''),
+                keyFile: sent.keyFile !== undefined ? String(sent.keyFile).trim() : (prior.keyFile || '')
             };
             if (prior.generated === true && tls.certFile === prior.certFile && tls.keyFile === prior.keyFile) {
                 tls.generated = true;
@@ -3098,9 +3114,14 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             pem = selfSignedCert.caCertificate(req.tenantPaths);
             filename = 'aegis-deploy-ca.crt';
         } else if (tls.certFile) {
-            try {
-                pem = new crypto.X509Certificate(fs.readFileSync(tls.certFile)).toString();
-            } catch (_) { /* reported below */ }
+            // Sent to a browser: read only inside the tenant folder, and a file
+            // outside answers exactly like a file that is not there.
+            const v = confineTls(req.tenantPaths, { certFile: tls.certFile });
+            if (v.ok) {
+                try {
+                    pem = new crypto.X509Certificate(v.bytes.certFile).toString();
+                } catch (_) { /* reported below */ }
+            }
         }
         if (!pem) return res.status(404).json({ success: false, error: 'no_certificate' });
         res.set('Content-Type', 'application/x-x509-ca-cert');
@@ -3630,6 +3651,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                     gated: true, extraNames: [normaliseHostname(project.hostname)]
                 });
             } catch (e) {
+                // A stored pair outside the tenant folder is refused before
+                // anything is saved, rather than saved and left stopped.
+                if (e.code === 'tls_path_outside_tenant') {
+                    return res.status(400).json({ success: false, error: 'tls_path_outside_tenant' });
+                }
                 console.error(`[Deploy] ${req.tenant.slug}: ${req.params.id} certificate generation failed: ${e.message}`);
                 return res.status(500).json({ success: false, error: 'tls_generate_failed' });
             }
