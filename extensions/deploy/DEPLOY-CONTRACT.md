@@ -111,6 +111,43 @@ all, which is the right answer behind a reverse proxy or a load balancer: the
 local firewall is not the door there, and the Domains pane says so instead of
 offering a setting that would do nothing.
 
+## What a member sees
+
+A member of the tenant who is not an administrator sees each site and its
+state, and none of its configuration. Whether a request is an administrator's
+is asked of the same `requireRole('admin')` check every admin route runs.
+
+For a member, every project and preview in `GET /api/deploy/projects` carries
+these keys and no others: `id`, `name`, `sourceVisible`, `repoFullName`,
+`branch`, `rootDir`, `configVisible`, `lastSha`, `previousSha`, `deployedAt`,
+`lastError`, `failureCount`, `pollGaveUp`, `history`, `port`, `url`,
+`hostname`, `hostUrl`, `routerPort`, `serving`, `protected`, `tls`, `health`,
+`usage`, `envCount`, `releases`, `runtime`, `running`, `relaunch`, `draining`,
+`pendingSha`, `pendingAt`, `parentId`, `hasPreview`, and `previews` on a
+project. `configVisible` is `false` for a member and `true` for an
+administrator, so the page can tell a hidden field from an empty one. `tls` is
+`{ enabled }` alone. `repoFullName`, `branch` and `rootDir` still follow the
+source owner rule. The list is an allow list: a field added to the project
+view later stays closed to members until it is added to `backend/memberView.js`.
+
+For administrators only:
+
+- the people and groups let in, the sign-in method and the audience;
+- the TLS certificate and key paths;
+- the names of the variables (`GET /api/deploy/projects/:id/env`);
+- the directory settings and every site's sign-in (`GET /api/deploy/auth`);
+- the install, build and start commands and the output folder;
+- the notices, the fallback routing, the storage mode, the outbound network
+  access and the usage goal;
+- what a build printed: a member reads a run's status, stages, dates, commit
+  and error code, never its log lines, its stage details, its branch or what
+  it asked to install. The role comes before the creator here: the person who
+  connected a project reads its console only while they are an administrator.
+
+A member asking an admin-only route gets `403 forbidden`. One exception
+remains: a preview of a source the member cannot see answers `404`, because
+the preview guard runs before the role check, so its id can be confirmed.
+
 ## Access to the repository
 
 A public repository needs nothing. Aegis clones it anonymously and polls it
@@ -595,7 +632,7 @@ those steps refused. Every refusal is written to the run it belongs to, which is
 why `bad_repo_url` reads on the console rather than only in the response.
 
 | `GET /api/deploy/runs` | Every run this tenant has in memory, newest first. `?projectId=` narrows it |
-| `GET /api/deploy/runs/:id?after=<n>` | Stages, status, and the log lines after `n`. `resync: true` means the ring dropped lines the caller never saw |
+| `GET /api/deploy/runs/:id?after=<n>` | Stages, status, and the log lines after `n`. `resync: true` means the ring dropped lines the caller never saw. For a member, `lines` is empty and every stage `detail`, `branch` and `needs` are `null` |
 | `POST /api/deploy/runs/:id/cancel` | Aborts a running deployment. Admin only |
 
 `POST /api/deploy/projects` and `.../redeploy` accept a `runId` in the body. The
@@ -849,7 +886,7 @@ apply one now.
 
 | Route | Answers |
 |---|---|
-| `GET /api/deploy/projects/:id/env` | Names, targets and timestamps. No values, ever |
+| `GET /api/deploy/projects/:id/env` | Names, targets and timestamps. No values, ever. Admin only |
 | `PUT /api/deploy/projects/:id/env` | Upserts a batch of `{ key, value, target }`. Admin only |
 | `DELETE /api/deploy/projects/:id/env/:key` | Forgets one. Admin only |
 
@@ -908,7 +945,7 @@ copied, while the backend only picks up a new `routes.js` when its process
 restarts. A page ahead of its backend sending `method` alone got
 `bad_enabled` on every save; sending the mirror too means the worst case is an
 older backend reading a method it does not know as the directory, which asks
-for a login rather than publishing the site. `GET /api/deploy/auth` returns the vocabulary in `methods`, which is
+for a login rather than publishing the site. `GET /api/deploy/auth`, admin only, returns the vocabulary in `methods`, which is
 what the page builds its selector from rather than a list hardcoded in the
 frontend.
 
@@ -2308,7 +2345,7 @@ never the build** (`runtime`), so the install and the build never see it.
 | `POST /api/deploy/projects/:id/egress` | `{ host, port }`. Admin only. Answers `applied`: `restarted`, `next_start` or `restart_failed` |
 | `DELETE /api/deploy/projects/:id/egress` | Closes it. Admin only |
 
-The project record in `GET /api/deploy/projects` carries `egress`:
+The project record in `GET /api/deploy/projects` carries `egress` for an administrator:
 `{ host, port, approved, setAt, setBy }` or `null`.
 
 Refusals: `bad_egress_host`, `bad_egress_port`, `preview_egress`,
