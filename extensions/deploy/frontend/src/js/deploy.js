@@ -41,6 +41,7 @@
             deploy_state_stopped: 'Error',
             deploy_card_stopped: 'This application does not stay up. Aegis tried $1 times and tries again about every 15 minutes. Its own log says why it stops.',
             deploy_source_private: 'The repository and its branches are visible only to the person who connected this project.',
+            deploy_build_private: 'The subfolder, the commands and the output directory are read from the repository, so only the person who connected this project changes them.',
             deploy_access_matrix: 'Who opens what',
             deploy_access_matrix_note: 'Worked out from the settings below, before you apply them.',
             deploy_access_col_who: 'Person or group',
@@ -240,6 +241,7 @@
             deploy_state_restarting: 'Redémarrage',
             deploy_state_stopped: 'En erreur',
             deploy_source_private: 'Le dépôt et ses branches ne sont visibles que par la personne qui a relié ce projet.',
+            deploy_build_private: 'Le sous-dossier, les commandes et le dossier de sortie se lisent dans le dépôt : seule la personne qui a relié ce projet les modifie.',
             deploy_card_stopped: 'Cette application ne reste pas démarrée. Aegis a essayé $1 fois et réessaie environ toutes les 15 minutes. Le journal de l\'application dit pourquoi elle s\'arrête.',
             deploy_access_matrix: 'Qui ouvre quoi',
             deploy_access_matrix_note: 'Calculé à partir des réglages ci-dessous, avant de les appliquer.',
@@ -3815,6 +3817,15 @@
             fields.migrationsDir = settingsField(form, 'deploy-settings-migrations',
                 tr('deploy_meta_migrations', 'Migrations folder'), project.migrationsDir);
             wrap.appendChild(form);
+            if (project.sourceVisible === false) {
+                // The route refuses them too: a build command or an output
+                // directory decides what of the clone ends up served.
+                ['rootDir', 'installCmd', 'buildCmd', 'outputDir', 'startCmd'].forEach(function (key) {
+                    fields[key].disabled = true;
+                });
+                wrap.appendChild(el('p', 'dep-hint', tr('deploy_build_private',
+                    'The subfolder, the commands and the output directory are read from the repository, so only the person who connected this project changes them.')));
+            }
 
             // Said before the click and not after the refusal: emptying the
             // start command is how a process becomes a static site again, and
@@ -4036,6 +4047,10 @@
         if (reason === 'bad_migrations_dir') {
             return tr('deploy_settings_bad_migrations',
                 'That is not a folder inside the repository. One relative path, no ..');
+        }
+        if (reason === 'private_to_owner') {
+            return tr('deploy_build_private',
+                'The subfolder, the commands and the output directory are read from the repository, so only the person who connected this project changes them.');
         }
         if (reason === 'preview_settings_fixed') {
             return tr('deploy_settings_preview_fixed',

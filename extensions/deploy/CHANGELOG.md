@@ -14,8 +14,10 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 - A preview reached by any project route answers 404 to anyone but the
   source owner. Redeploy and promote answer with the same view as the list,
   run stages lose the clone command line, and the sign-in pane and the
-  sessions list name no preview of someone else's source. Only the owner
-  changes `rootDir`.
+  sessions list name no preview of someone else's source.
+- Only the owner of the source changes the subfolder, the install, build and
+  start commands and the output directory: a build command that copies the
+  tree, or an output directory of `.`, would serve the source.
 - Closing the sessions of a site closes those of its previews only for the
   owner of the source.
 - Known limit: a project left with its default name carries the

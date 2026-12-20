@@ -269,6 +269,21 @@ test('only the owner changes where in the repository the site is built from', as
     assert.equal(projectStore.getProject(pathsFor('acme'), 'site').rootDir, 'zq-root-dir');
 });
 
+test('only the owner changes what is built and served from the clone', async () => {
+    for (const body of [{ buildCmd: 'cp -r . out' }, { outputDir: '.' }, { installCmd: 'x' }, { startCmd: 'node x' }]) {
+        const answer = await call('PATCH /api/deploy/projects/:id/settings',
+            as(BOB, { params: { id: 'site' }, body }));
+        assert.equal(answer.status, 403, JSON.stringify(body));
+        assert.equal(answer.body.error, 'private_to_owner');
+    }
+    const site = projectStore.getProject(pathsFor('acme'), 'site');
+    assert.notEqual(site.outputDir, '.');
+    assert.notEqual(site.buildCmd, 'cp -r . out');
+    const goal = await call('PATCH /api/deploy/projects/:id/settings',
+        as(BOB, { params: { id: 'site' }, body: { goal: null } }));
+    assert.equal(goal.status, 200, 'the rest of the settings stay shared');
+});
+
 test('the sign-in pane and the sessions list name no preview to another administrator', async () => {
     const auth = await call('GET /api/deploy/auth', as(BOB));
     assert.equal(auth.status, 200);

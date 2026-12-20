@@ -2360,6 +2360,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * page ticks, this one carries the build a deployment reads, and a key
      * absent from the body means "leave it" rather than "clear it".
      */
+    const BUILD_KEYS = ['rootDir', 'installCmd', 'buildCmd', 'outputDir', 'startCmd'];
+
     router.patch('/api/deploy/projects/:id/settings', requireOptIn, requireRole('admin'), (req, res) => {
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_project' });
@@ -2374,7 +2376,13 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         const body = req.body || {};
         const patch = {};
-        if ('rootDir' in body && !sourceVisible(req, project)) return ownership.refuse(res);
+        // What is built and what is served are read from the clone: a build
+        // command that copies the tree, or an output directory of `.`, would
+        // serve the source to whoever set it. So they belong to the person
+        // who connected the repository, like its branches.
+        if (BUILD_KEYS.some((key) => key in body) && !sourceVisible(req, project)) {
+            return ownership.refuse(res);
+        }
 
         for (const key of ['installCmd', 'buildCmd', 'startCmd']) {
             if (!(key in body)) continue;
