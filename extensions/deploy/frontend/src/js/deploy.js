@@ -40,6 +40,7 @@
             deploy_state_restarting: 'Restarting',
             deploy_state_stopped: 'Error',
             deploy_card_stopped: 'This application does not stay up. Aegis tried $1 times and tries again about every 15 minutes. Its own log says why it stops.',
+            deploy_source_private: 'The repository and its branches are visible only to the person who connected this project.',
             deploy_access_matrix: 'Who opens what',
             deploy_access_matrix_note: 'Worked out from the settings below, before you apply them.',
             deploy_access_col_who: 'Person or group',
@@ -238,6 +239,7 @@
             deploy_access_lead: 'Chaque ressource ouvre une partie du site. Elle reste fermée tant que personne n\'y est nommé. Les administrateurs du site les détiennent toutes, sans y être nommés.',
             deploy_state_restarting: 'Redémarrage',
             deploy_state_stopped: 'En erreur',
+            deploy_source_private: 'Le dépôt et ses branches ne sont visibles que par la personne qui a relié ce projet.',
             deploy_card_stopped: 'Cette application ne reste pas démarrée. Aegis a essayé $1 fois et réessaie environ toutes les 15 minutes. Le journal de l\'application dit pourquoi elle s\'arrête.',
             deploy_access_matrix: 'Qui ouvre quoi',
             deploy_access_matrix_note: 'Calculé à partir des réglages ci-dessous, avant de les appliquer.',
@@ -2245,9 +2247,9 @@
             body.appendChild(el('p', 'dep-card-repo dep-card-noport', tr('deploy_no_port', 'port to assign')));
         }
 
-        body.appendChild(el('p', 'dep-card-repo',
-            p.repoFullName + ' · ' + p.branch +
-            (p.lastSha ? ' · ' + p.lastSha.slice(0, 8) : '')));
+        var source = [p.repoFullName, p.branch, p.lastSha ? p.lastSha.slice(0, 8) : '']
+            .filter(Boolean).join(' · ');
+        if (source) body.appendChild(el('p', 'dep-card-repo', source));
         var when = el('p', 'dep-card-when', '');
         when.appendChild(el('span', '', deployedLabel(p)));
         var verdict = verdictBadge(p.usage);
@@ -3477,7 +3479,7 @@
             pill(projectState(project), stateLabel(projectState(project))));
         metaRow(facts, 'dep-prod-fact', tr('deploy_prod_created', 'Published'), deployedLabel(project));
         metaRow(facts, 'dep-prod-fact', tr('deploy_prod_source', 'Source'),
-            project.branch + (project.lastSha ? ' · ' + project.lastSha.slice(0, 8) : ''));
+            [project.branch, project.lastSha ? project.lastSha.slice(0, 8) : ''].filter(Boolean).join(' · '));
         metaRow(facts, 'dep-prod-fact', tr('deploy_meta_repo', 'Repository'), project.repoFullName);
         if (project.runtime === 'node') {
             metaRow(facts, 'dep-prod-fact', tr('deploy_meta_process', 'Process'), project.running
@@ -3722,6 +3724,9 @@
             // named after a branch it no longer follows.
             wrap.appendChild(el('p', 'dep-hint', tr('deploy_branch_preview_fixed',
                 'A preview is its branch. Remove it and deploy the other branch as a new preview.')));
+        } else if (project.sourceVisible === false) {
+            wrap.appendChild(el('p', 'dep-hint', tr('deploy_source_private',
+                'The repository and its branches are visible only to the person who connected this project.')));
         } else {
             wrap.appendChild(el('p', 'dep-hint', tr('deploy_branch_body',
                 'This site serves $1 and republishes it on every push. Pointing it at another branch clones that one now, publishes it on the same port and moves the polling with it. What is on the port stays there until the new branch is accepted.')
@@ -4218,6 +4223,11 @@
     function previewsPanel(project) {
         var block = el('div', 'dep-env');
         block.appendChild(el('h2', 'dep-subtitle', tr('deploy_previews_title', 'Preview deployments')));
+        if (project.sourceVisible === false) {
+            block.appendChild(el('p', 'dep-hint', tr('deploy_source_private',
+                'The repository and its branches are visible only to the person who connected this project.')));
+            return block;
+        }
         block.appendChild(el('p', 'dep-hint', tr('deploy_previews_body',
             'Another branch of the same repository, on its own port, republished on every push. It inherits the build commands and the protection of this project, and reads only the environment variables marked for previews. Seven days with no commit and no visitor and it is removed.')));
 

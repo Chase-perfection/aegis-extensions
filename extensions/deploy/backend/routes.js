@@ -63,6 +63,7 @@ const siteConfig = require('./siteConfig');
 const siteNotices = require('./siteNotices');
 const { shareableHost } = require('./siteAddress');
 const accessPolicy = require('./accessPolicy');
+const ownership = require('./ownership');
 const previews = require('./previews');
 const selfSignedCert = require('./selfSignedCert');
 const caDistribution = require('./caDistribution');
@@ -680,7 +681,35 @@ function registerPublic(router, { resolver, moduleGate }) {
 }
 
 /** Routes below the session wall. The module gate is already mounted. */
+/** `router` with a check in front of every `/api/deploy/projects/:id` route. */
+function guardPreviews(router, allowed) {
+    const guard = (req, res, next) => (allowed(req)
+        ? next()
+        : res.status(404).json({ success: false, error: 'unknown_project' }));
+    const wrapped = Object.create(router);
+    for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+        if (typeof router[method] !== 'function') continue;
+        wrapped[method] = (routePath, ...chain) => (
+            typeof routePath === 'string' && routePath.startsWith('/api/deploy/projects/:id')
+                ? router[method](routePath, guard, ...chain)
+                : router[method](routePath, ...chain));
+    }
+    return wrapped;
+}
+
 function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot }) {
+    // Every route on one project goes through this first. A preview's id is
+    // derived from its branch, so it is guessable, and a route that read the
+    // record directly would let anyone confirm, read or change a preview of a
+    // source that is not theirs. One wrapper rather than a line per route: a
+    // route added later is covered without anyone remembering to.
+    router = guardPreviews(router, (req) => {
+        const id = req.params && req.params.id;
+        if (!id || !projectStore.PROJECT_ID_RE.test(id)) return true;
+        const p = projectStore.getProject(req.tenantPaths, id);
+        if (!p || !p.parentId) return true;
+        return ownership.canSeePrivate(req.user, p, (pid) => projectStore.getProject(req.tenantPaths, pid));
+    });
     // The tenant journal and the Windows log, for what a protected site's
     // visitors do. Core's `recordSiteEvent(slug, event)` is fire and forget.
     // Absent on an Aegis that predates it: the guard then keeps its console
@@ -1141,6 +1170,18 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         // mint instead of listing somebody else's branches.
         const app = userApp(req);
 
+        // A repository another person's project tracks is refused, even when
+        // this user's own App could read it: its branches are that person's
+        // working state in Aegis.
+        const lower = repoFullName.toLowerCase();
+        const tracking = projectStore.listProjects(req.tenantPaths)
+            .filter((p) => !p.parentId && String(p.repoFullName || '').toLowerCase() === lower);
+        // Answered like a repository Aegis cannot reach, so a guessed name is
+        // not confirmed as one somebody here deploys.
+        if (tracking.length && !tracking.some((p) => sourceVisible(req, p))) {
+            return res.status(404).json({ success: false, error: 'needs_install' });
+        }
+
         let installationId = null;
         const asked = Number(req.query.installation_id);
         if (Number.isInteger(asked) && asked > 0) {
@@ -1197,12 +1238,28 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * the same fields as the project it belongs to and two copies of this list
      * would drift the first time a field was added to one of them.
      */
-    const projectView = (req, p) => ({
+    /**
+     * Whether this request's user may see and act on the source of `p`: its
+     * repository, its branches, its previews and what its clone printed. See
+     * ownership.js for the line between that and running the site.
+     */
+    const sourceVisible = (req, p) => ownership.canSeePrivate(req.user, p,
+        (id) => projectStore.getProject(req.tenantPaths, id));
+
+    const projectView = (req, p) => {
+        const mine = sourceVisible(req, p);
+        return projectFields(req, p, {
+            sourceVisible: mine,
+            repoFullName: mine ? p.repoFullName : null,
+            branch: mine ? p.branch : null,
+            rootDir: mine ? (p.rootDir || null) : null
+        });
+    };
+
+    const projectFields = (req, p, source) => ({
         id: p.id,
         name: p.name,
-        repoFullName: p.repoFullName,
-        branch: p.branch,
-        rootDir: p.rootDir || null,
+        ...source,
         installCmd: p.installCmd || null,
         buildCmd: p.buildCmd || null,
         outputDir: p.outputDir || null,
@@ -1302,8 +1359,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      */
     router.get('/api/deploy/projects', requireOptIn, (req, res) => {
         const all = projectStore.listProjects(req.tenantPaths);
+        // A preview serves a branch, and its name and id carry that branch, so
+        // it is listed to the source's owner only.
         const projects = all.filter((p) => !p.parentId).map((p) => Object.assign(projectView(req, p), {
-            previews: all
+            previews: !sourceVisible(req, p) ? [] : all
                 .filter((v) => v.parentId === p.id)
                 .map((v) => projectView(req, v))
                 .sort((a, b) => (b.deployedAt || 0) - (a.deployedAt || 0))
@@ -1662,10 +1721,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 success: false,
                 error: reason,
                 runId: run.id,
-                // What the tool printed, token redacted. Admin-only route, and
-                // the alternative is an operator reading "the clone failed"
-                // about a build that never got as far as cloning.
-                detail: e.detail || e.message,
+                // What the tool printed, token redacted. It names the
+                // repository and the branch, so only the source owner reads it.
+                detail: !req.params.id || sourceVisible(req, projectStore.getProject(req.tenantPaths, req.params.id))
+                    ? (e.detail || e.message) : undefined,
                 // Set when the refusal came with a folder worth pointing at, so
                 // the page can name it instead of asking the operator to guess.
                 suggestRootDir: e.rootDir || undefined,
@@ -1782,7 +1841,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return res.json({
                 success: true,
                 runId: run.id,
-                project: Object.assign({}, stored, { url: siteUrl(req, stored) })
+                project: projectView(req, stored)
             });
         } catch (e) {
             const reason = e.reason || 'deploy_failed';
@@ -1790,10 +1849,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 success: false,
                 error: reason,
                 runId: run.id,
-                // What the tool printed, token redacted. Admin-only route, and
-                // the alternative is an operator reading "the clone failed"
-                // about a build that never got as far as cloning.
-                detail: e.detail || e.message,
+                // What the tool printed, token redacted. It names the
+                // repository and the branch, so only the source owner reads it.
+                detail: !req.params.id || sourceVisible(req, projectStore.getProject(req.tenantPaths, req.params.id))
+                    ? (e.detail || e.message) : undefined,
                 // Set when the refusal came with a folder worth pointing at, so
                 // the page can name it instead of asking the operator to guess.
                 suggestRootDir: e.rootDir || undefined,
@@ -1837,6 +1896,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         if (!project) return res.status(404).json({ success: false, error: 'unknown_project' });
         // The project's own App, whoever is signed in.
         const app = machineStore.appForProject(req.tenant.slug, project);
+        if (!sourceVisible(req, project)) return ownership.refuse(res);
         if (project.parentId) {
             return res.status(400).json({ success: false, error: 'preview_branch_fixed' });
         }
@@ -1957,6 +2017,29 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * ponytail: polling with a line cursor. Move to SSE if a build console ever
      * has to serve more than the handful of operators one tenant has.
      */
+    /**
+     * A run as this user may see it, or null when it is not theirs to see.
+     *
+     * The branch and the clone log are the source side: the log prints the
+     * repository URL and the commit subjects. A run of a preview is the
+     * preview itself, so it disappears for anyone but the source owner. A run
+     * whose project is gone is shown without either, since no record is left
+     * to say whose it was.
+     */
+    const runView = (req, view) => {
+        const project = projectStore.getProject(req.tenantPaths, view.projectId);
+        if (project && sourceVisible(req, project)) return view;
+        if (project && project.parentId) return null;
+        return Object.assign({}, view, {
+            branch: null,
+            lines: [],
+            stages: Array.isArray(view.stages)
+                ? view.stages.map((st) => Object.assign({}, st, { detail: null }))
+                : view.stages,
+            projectName: project ? project.name : null
+        });
+    };
+
     router.get('/api/deploy/runs/:id', requireOptIn, (req, res) => {
         if (!runs.RUN_ID_RE.test(req.params.id || '')) {
             return res.status(404).json({ success: false, error: 'unknown_run' });
@@ -1964,15 +2047,20 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         const after = Number.parseInt(req.query.after, 10);
 
         const run = runs.get(req.tenant.slug, req.params.id);
-        if (run) return res.json({ success: true, run: runs.snapshot(run, after) });
+        if (run) {
+            const view = runView(req, runs.snapshot(run, after));
+            if (!view) return res.status(404).json({ success: false, error: 'unknown_run' });
+            return res.json({ success: true, run: view });
+        }
 
         // Not in memory means either a run from before the last restart or a run
         // that never existed, and the stored record is what tells those apart.
         // `read` is scoped to this tenant's folder, so an id from another tenant
         // is a miss here exactly as it is in memory.
         const kept = runStore.read(req.tenantPaths, req.params.id, after);
-        if (!kept) return res.status(404).json({ success: false, error: 'unknown_run' });
-        return res.json({ success: true, run: kept });
+        const view = kept && runView(req, kept);
+        if (!view) return res.status(404).json({ success: false, error: 'unknown_run' });
+        return res.json({ success: true, run: view });
     });
 
     /** Every run this tenant has in memory, or one project's. Newest first. */
@@ -2006,7 +2094,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         return res.json({
             success: true,
-            runs: views
+            runs: views.map((v) => runView(req, v)).filter(Boolean)
         });
     });
 
@@ -2051,6 +2139,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         if (!parent) return res.status(404).json({ success: false, error: 'unknown_project' });
         // The parent's App: a preview reads the same repository.
         const app = machineStore.appForProject(req.tenant.slug, parent);
+        if (!sourceVisible(req, parent)) return ownership.refuse(res);
         if (parent.parentId) {
             // A preview of a preview has no meaning: the branch is the axis, and
             // it is already spent.
@@ -2285,6 +2374,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
 
         const body = req.body || {};
         const patch = {};
+        if ('rootDir' in body && !sourceVisible(req, project)) return ownership.refuse(res);
 
         for (const key of ['installCmd', 'buildCmd', 'startCmd']) {
             if (!(key in body)) continue;
@@ -2399,7 +2489,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return null;
         }
         const project = projectStore.getProject(req.tenantPaths, req.params.id);
-        if (!project) {
+        // A preview someone else's source owns answers as if it did not
+        // exist: its id spells the branch, and a 403 would confirm it.
+        if (!project || (project.parentId && !sourceVisible(req, project))) {
             res.status(404).json({ success: false, error: 'unknown_project' });
             return null;
         }
@@ -2843,10 +2935,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         startSiteFor({ slug: req.tenant.slug, tenantPaths: req.tenantPaths, project: stored });
         return res.json({
             success: true,
-            project: Object.assign({}, stored, {
-                url: siteUrl(req, stored),
-                releases: releasesFor(req.tenantPaths, stored)
-            })
+            project: projectView(req, stored)
         });
     });
 
@@ -3058,7 +3147,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * the state the operator is about to leave.
      */
     router.get('/api/deploy/auth', requireOptIn, (req, res) => {
-        const sites = projectStore.listProjects(req.tenantPaths).map((p) => ({
+        const sites = projectStore.listProjects(req.tenantPaths)
+            .filter((p) => !p.parentId || sourceVisible(req, p)).map((p) => ({
             id: p.id,
             name: p.name,
             protected: isProtectedRecord(p),
@@ -3614,8 +3704,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * too little, which is the safe direction for a revoke. A blank name is
      * refused rather than read as everyone.
      */
-    function sitesOf(tenantPaths, project) {
-        return [project.id].concat(previews.listFor(tenantPaths, project.id).map((p) => p.id));
+    function sitesOf(tenantPaths, project, req) {
+        const shown = req && !sourceVisible(req, project) ? [] : previews.listFor(tenantPaths, project.id);
+        return [project.id].concat(shown.map((p) => p.id));
     }
 
     function sessionProject(req, res) {
@@ -3635,7 +3726,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         const project = sessionProject(req, res);
         if (!project) return undefined;
         const sessions = [];
-        for (const id of sitesOf(req.tenantPaths, project)) {
+        for (const id of sitesOf(req.tenantPaths, project, req)) {
             for (const row of siteAuth.listSessions(req.tenant.slug, id)) {
                 sessions.push(Object.assign({ projectId: id }, row));
             }

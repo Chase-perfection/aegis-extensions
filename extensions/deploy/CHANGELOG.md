@@ -2,6 +2,25 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## Unreleased
+
+- A project has a source side and a site side. Its creator alone sees the
+  repository, its branches, its previews and the clone log, and alone changes
+  the branch or opens a preview; other administrators get `private_to_owner`.
+  Running the site (environment, sign-in, settings, TLS, tokens, data,
+  redeploy, promote) stays open to every administrator.
+- The branch list of a repository another person tracks reads as one Aegis
+  cannot reach.
+- A preview reached by any project route answers 404 to anyone but the
+  source owner. Redeploy and promote answer with the same view as the list,
+  run stages lose the clone command line, and the sign-in pane and the
+  sessions list name no preview of someone else's source. Only the owner
+  changes `rootDir`.
+- Known limit: a project left with its default name carries the
+  repository's short name in its name and id.
+- A project recorded before `createdBy` existed keeps its source open to
+  administrators, and the log says so.
+
 ## 0.2.25
 
 - The GitHub connection is per user. Two administrators of one tenant used to
