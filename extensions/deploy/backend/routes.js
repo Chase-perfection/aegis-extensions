@@ -3746,7 +3746,9 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             username = raw;
         }
         let closed = 0;
-        for (const id of sitesOf(req.tenantPaths, project)) {
+        // Like the list: a preview of someone else's source is not this
+        // administrator's to sign out.
+        for (const id of sitesOf(req.tenantPaths, project, req)) {
             closed += siteAuth.dropSessionsFor(req.tenant.slug, id, username);
         }
         // The acting administrator is named here only: the journal event is

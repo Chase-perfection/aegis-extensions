@@ -16,6 +16,8 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   run stages lose the clone command line, and the sign-in pane and the
   sessions list name no preview of someone else's source. Only the owner
   changes `rootDir`.
+- Closing the sessions of a site closes those of its previews only for the
+  owner of the source.
 - Known limit: a project left with its default name carries the
   repository's short name in its name and id.
 - A project recorded before `createdBy` existed keeps its source open to

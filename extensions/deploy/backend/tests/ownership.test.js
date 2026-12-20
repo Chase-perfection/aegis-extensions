@@ -278,6 +278,23 @@ test('the sign-in pane and the sessions list name no preview to another administ
     assertNoLeak(sessions.body, 'GET /api/deploy/projects/:id/sessions');
 });
 
+test('closing the sessions of a site leaves the previews of another person alone', async () => {
+    const siteAuth = require('../siteAuth');
+    const real = siteAuth.dropSessionsFor;
+    const touched = [];
+    siteAuth.dropSessionsFor = (slug, id) => { touched.push(id); return 0; };
+    try {
+        const bob = await call('DELETE /api/deploy/projects/:id/sessions', as(BOB, { params: { id: 'site' } }));
+        assert.equal(bob.status, 200);
+        assert.deepEqual(touched, ['site']);
+        touched.length = 0;
+        await call('DELETE /api/deploy/projects/:id/sessions', as(ALICE, { params: { id: 'site' } }));
+        assert.ok(touched.includes('site-zq-preview-branch'), 'the owner closes her previews too');
+    } finally {
+        siteAuth.dropSessionsFor = real;
+    }
+});
+
 /* ------------------------------------------------------------------ */
 /* what stays shared                                                   */
 /* ------------------------------------------------------------------ */
