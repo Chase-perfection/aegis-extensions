@@ -4,6 +4,19 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- A certificate or key path must lie inside the tenant's folder and outside
+  `deploy\sites\`. `POST /api/deploy/projects/:id/tls` answers
+  `400 cert_path_outside_tenant` or `400 key_path_outside_tenant` for a path
+  that does not, and `400 bad_cert_path` or `400 bad_key_path` for one that is
+  not an absolute path. A file with several hard links is refused: copy it.
+- A site whose recorded pair is outside the folder no longer starts, and the
+  tenant's other sites are not affected. Save HTTPS again with both fields
+  empty, or name a pair inside the folder. A generated pair left outside is
+  stopped, not regenerated. When the generated pair cannot be used, the route
+  answers `400 tls_path_outside_tenant`.
+- Each file is read once, by the service, through the handle it checked. A
+  file over 1 MiB is not read.
+
 - A member who is not an administrator sees each site and its state, and
   none of its configuration: `GET /api/deploy/projects` gives them an allow
   list of fields, `tls` cut to `{ enabled }`, and `configVisible: false`

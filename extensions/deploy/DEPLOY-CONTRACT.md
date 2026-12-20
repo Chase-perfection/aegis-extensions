@@ -1318,6 +1318,42 @@ certificate expires the site keeps serving it, the browser refuses the page, and
 nothing in Aegis reports it. Renewing it is the operator's job, on whatever
 schedule the issuer set.
 
+### Where a certificate and a key may live
+
+A certificate or key path named on `POST /api/deploy/projects/:id/tls` must lie
+inside the tenant's folder, and never under `deploy\sites\`, the folders a site
+writes to. The path is checked when it is saved and again every time the service
+starts the site. The service reads each file once, through the handle it checked,
+and nothing else opens that path afterwards. A file of more than 1 MiB is not
+read.
+
+Refused, whether or not the file exists: a relative path, a drive-relative path
+(`C:x.pem`), a `\\?\` or `\\.\` path, an alternate data stream, a device name,
+a path that reaches another tenant or the sites folders through a junction or a
+symbolic link, and a file with more than one hard link. Copy a file that has
+several names. A second name for a file of the same tenant is refused as well.
+
+| Code | Status | Meaning | What the administrator does |
+|---|---|---|---|
+| `bad_cert_path`, `bad_key_path` | 400 | The path is empty, relative, or not an acceptable path | Give an absolute path to a `.pem` file |
+| `cert_path_outside_tenant`, `key_path_outside_tenant` | 400 | The file is outside the tenant folder, under `deploy\sites\`, or has several hard links | Copy the file into the tenant folder, outside `deploy\sites\`, and name the copy |
+| `tls_cert_unreadable` | 400 | The file is missing, is not a file, or is too large | Check that both files exist at the paths given, then save again. When the site was running, it is stopped until a readable pair is named |
+| `tls_path_outside_tenant` | 400 | The pair Aegis generated for the site is no longer inside the tenant folder, or has several hard links | Save HTTPS again with both fields empty to have a new pair made, or name a pair that is inside the folder |
+
+With `enabled: false`, a path that is refused for its place is refused the same
+way, and a file that is only missing is accepted: nothing reads it while TLS is
+off, and turning TLS on checks it again.
+
+A site whose recorded pair is outside the tenant folder does not start. The
+other sites of the tenant start as usual, and the log carries one line with the
+project and no path. A generated pair found outside the folder is not
+regenerated at start: the site stays stopped until the administrator saves HTTPS
+again.
+
+Check: save the pair, read the response (`success: true`, the paths in `tls`),
+and open the site over HTTPS. Back out: save HTTPS again with the previous paths,
+or with both fields empty for a generated pair.
+
 ### The sweep
 
 `certMaintenance.startCertMaintenance` runs one pass 60 seconds after boot and

@@ -176,6 +176,13 @@ exactly the authorities to trust, through the agent of a domain controller, and
 rotates the authority on its own. That GPO needs an Aegis release that provides
 it. A certificate you name under "Use my own certificate" is never replaced.
 
+A certificate and a key you name must be files inside your tenant's folder, and
+not under `deploy\sites\`, where sites write. Copy them there first. A file with
+several hard links is refused: copy it instead. Aegis reads each file once, when
+you save and when the site starts. If a site does not start after an update
+because its pair is outside the folder, copy the files in and save HTTPS again,
+or save it with both fields empty to have Aegis make a pair.
+
 Sessions live in memory, so a backend restart logs everyone out of every
 protected site. A session ends eight hours after login, or after thirty minutes
 with no request. For reads, group membership is re-checked on a timer, not per
