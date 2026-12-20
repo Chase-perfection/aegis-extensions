@@ -139,6 +139,9 @@ test('the owner moves the branch and gets the project view back', async () => {
     assert.ok(project, 'the answer carries the project');
     assert.strictEqual(project.repoFullName, REPO, 'the owner still sees the source');
     assert.strictEqual(project.branch, 'next');
+    for (const key of ['id', 'name', 'url']) {
+        assert.ok(key in project, `the answer lacks ${key}`);
+    }
     for (const key of ['githubUserId', 'installationId', 'env', 'auth']) {
         assert.ok(!(key in project), `the answer carries the record field ${key}`);
     }
