@@ -372,3 +372,48 @@ test('every other route refuses a member', async () => {
     }
     assert.deepStrictEqual(open, []);
 });
+
+// Every administrator route on one project, read from what `register` mounts,
+// so a route added later is checked without anyone listing it here.
+const ADMIN_PROJECT_ROUTES = [...table.keys()].filter((key) =>
+    key.split(' ')[1].startsWith('/api/deploy/projects/:id') && !MEMBER_READS.includes(key));
+
+test('a member cannot tell a hidden preview from a visible one or from no project', async () => {
+    assert.ok(ADMIN_PROJECT_ROUTES.length > 20, ADMIN_PROJECT_ROUTES.join('\n'));
+    for (const key of [
+        'GET /api/deploy/projects/:id/env',
+        'PATCH /api/deploy/projects/:id/data/:file/rows',
+        'GET /api/deploy/projects/:id/storage',
+        'POST /api/deploy/projects/:id/egress',
+        'GET /api/deploy/projects/:id/sessions'
+    ]) assert.ok(ADMIN_PROJECT_ROUTES.includes(key), `${key} is not in the list`);
+
+    // Hidden from m1, visible to m1, a well-formed id nobody has, a malformed one.
+    const ids = ['site-a-preview', 'site-m-preview', 'site-a-zq-missing', '..\\bad'];
+    const differ = [];
+    for (const key of ADMIN_PROJECT_ROUTES) {
+        const answers = [];
+        for (const id of ids) {
+            answers.push(await call(key, request('m1', {
+                params: { id, file: 'x', key: 'X' }, body: {}, query: {}
+            })));
+        }
+        const refused = JSON.stringify({ status: 403, body: { success: false, error: 'forbidden' } });
+        if (answers.some((a) => JSON.stringify(a) !== refused)) {
+            differ.push(`${key}: ${answers.map((a) => `${a.status} ${a.body && a.body.error}`).join(', ')}`);
+        }
+    }
+    assert.deepStrictEqual(differ, []);
+});
+
+test('an administrator who does not own the source still finds its preview missing', async () => {
+    const hidden = [];
+    for (const key of ADMIN_PROJECT_ROUTES) {
+        const res = await call(key, request('m1', {
+            params: { id: 'site-a-preview', file: 'x', key: 'X' }, body: {}, query: {}, role: 'admin'
+        }));
+        if (res.status !== 404 || res.body.error !== 'unknown_project') hidden.push(`${key} -> ${res.status}`);
+    }
+    assert.deepStrictEqual(hidden, []);
+    assert.ok(projectStore.getProject(pathsFor('alpha'), 'site-a-preview'), 'the preview is still there');
+});
