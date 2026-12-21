@@ -3,11 +3,10 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { assertNoSymlinks, removeTree, makeSystemDir } = require('./symlinkGuard');
+const { assertNoSymlinks, removeTree, makeSystemDir, entryIsLink, removeLink, isPlainDir } = require('./symlinkGuard');
 const keyAcl = require('../keyAcl');
 const { applyAutofixes } = require('./autofix');
 const hostTools = require('./hostTools');
-const { discard } = require('../discard');
 const ancestorAcl = require('../ancestorAcl');
 
 /** How often the console catches up with what the sandbox has written. */
@@ -155,38 +154,63 @@ function discoverOutput(workspace, buildCmd, before, say) {
     return null;
 }
 
-/**
- * Makes `dir` exist and hold nothing but `keep`, keeping the folder itself and
- * its ACL. Each entry is parked and deleted off the event loop (`discard.js`):
- * a previous build's node_modules is thousands of files, and deleting them
- * inline held the whole backend for half a minute before every install.
- */
-function emptyDir(dir, keep = [], parkIn = path.dirname(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-    for (const name of fs.readdirSync(dir)) {
-        if (!keep.includes(name)) discard(path.join(dir, name), parkIn);
-    }
+/** A fault of the slot, not of the project: the build account is taken out. */
+function slotFault(message) {
+    return Object.assign(new Error(message), { code: 'sandbox_unavailable', sandboxStart: true });
 }
 
 /**
- * The paths under the build account's profile that survive from one build to
- * the next: npm's and pip's download caches. Everything else in the profile is
- * emptied, as before. Emptying these too made every deployment download every
- * package again: `npm ci` took three and a half minutes on a host where it
- * takes twenty seconds with a warm cache.
+ * Makes `dir`, a folder of a build account in `deploy-build`, exist as a
+ * plain folder, and returns it. The account writes what is inside, and can
+ * turn the folder itself into a junction once it is empty: every listing,
+ * copy or access list through it would then reach whatever it names. A link
+ * there is removed as an entry, never entered, and the folder made again. The
+ * parent is written by no account, but a folder whose list is not exact yet
+ * may still be written by another: the caller checks it again once the list
+ * is set, before writing in it.
+ */
+function plainRoot(dir) {
+    if (entryIsLink(dir)) {
+        try {
+            removeLink(dir);
+        } catch (e) {
+            throw slotFault(`${dir} is a link that cannot be removed (${e.code || e.message}): left as it is for an administrator`);
+        }
+    }
+    try {
+        fs.mkdirSync(dir);
+    } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+    }
+    if (!isPlainDir(dir)) throw slotFault(`${dir} is not a plain folder: left as it is for an administrator`);
+    return dir;
+}
+
+/**
+ * The package caches of a build account, beside its profile: npm's and pip's
+ * downloads, which survive from one build to the next. Emptying them too made
+ * every deployment download every package again: `npm ci` took three and a
+ * half minutes on a host where it takes twenty seconds with a warm cache.
  *
- * Kept per build account, never shared between accounts: each profile is
+ * A folder of their own, so the profile can be emptied whole by the account
+ * and the backend never has to pick what to keep inside it. A project that
+ * names its own cache keeps it: its value wins, whatever its case.
+ *
+ * Kept per build account, never shared between accounts: each folder is
  * scoped to its own account. Two projects built by the same account share the
  * cache, which npm and pip both verify by content hash on every read, so an
  * entry one build altered is refused by the next rather than installed.
  */
-function emptyHome(homeDir) {
-    const parkIn = path.dirname(homeDir);
-    emptyDir(homeDir, ['AppData'], parkIn);
-    emptyDir(path.join(homeDir, 'AppData'), ['Local'], parkIn);
-    emptyDir(path.join(homeDir, 'AppData', 'Local'), ['npm-cache', 'pip'], parkIn);
-    emptyDir(path.join(homeDir, 'AppData', 'Local', 'pip'), ['Cache'], parkIn);
+function withCaches(buildEnv, cacheDir) {
+    const own = new Set(Object.keys(buildEnv || {}).map((k) => k.toLowerCase()));
+    const env = {};
+    if (!own.has('npm_config_cache')) env.npm_config_cache = path.join(cacheDir, 'npm');
+    if (!own.has('pip_cache_dir')) env.PIP_CACHE_DIR = path.join(cacheDir, 'pip');
+    return Object.assign(env, buildEnv);
 }
+
+/** What a profile holds at the start of a build, made by the backend in an empty profile. */
+const PROFILE_FOLDERS = ['Temp', 'AppData', path.join('AppData', 'Roaming'), path.join('AppData', 'Local')];
 
 /** OWNER RIGHTS: what the owner of an entry may do, in place of everything. */
 const OWNER_RIGHTS_SID = 'S-1-3-4';
@@ -315,35 +339,48 @@ function firstLine(text) {
 }
 
 /**
- * Empties `dir`, a folder of a build account whose access list is not the
- * one it was given, under that account's token and never as SYSTEM: other
- * accounts may still write a folder that was opened to them, and the backend
- * does not walk a tree someone else can change under it. The account removes
- * the folder (`runAsAccount`, `rd /s /q`, which removes a junction without
- * entering it); one it removed whole is made again, empty, by the backend, in
- * a parent no account writes. Anything still in it is refused: no list is set
- * over it, since inheritance would carry the account's right to what it holds.
+ * Empties `dirs`, folders of a build account, under that account's token and
+ * never as SYSTEM: the account wrote them, other accounts may write one that
+ * was opened to them, and the backend does not walk a tree someone else can
+ * change under it. One logon for all of them (launcher.emptyFolders, `rd`,
+ * which removes a junction without entering it); each folder itself stays,
+ * with its list. A folder the account removed all the same is made again,
+ * empty, by the backend, in a parent no account writes. Anything still in one
+ * is refused: no list is set over it, since inheritance would carry the
+ * account's right to what it holds, and nothing is copied into it.
+ *
+ * Each folder must already be a plain folder (plainRoot): its listing is the
+ * one read the backend makes of it.
  */
-async function emptyAsAccount(dir, account, { launch, logDir }) {
+async function emptyAsAccount(dirs, account, { launch, logDir }) {
     // Already empty (a folder just made, a fresh host): no logon, and nothing
     // for an account that holds no entry on it yet to fail on.
-    if (!fs.readdirSync(dir).length) return;
+    const full = [].concat(dirs).filter((dir) => fs.readdirSync(dir).length);
+    if (!full.length) return;
+    let failure = null;
     try {
-        await require('./launcher').runAsAccount({ account, target: dir, logDir }, launch ? { launch } : {});
+        await require('./launcher').emptyFolders({ account, dirs: full, logDir }, launch ? { launch } : {});
     } catch (e) {
-        // What is left decides, below.
+        // `rd` on its own folder always exits non-zero: what is left decides.
+        failure = e;
     }
-    let left;
-    try {
-        left = fs.readdirSync(dir);
-    } catch (e) {
-        if (e.code !== 'ENOENT') throw e;
-        fs.mkdirSync(dir);
-        return;
-    }
-    if (left.length) {
-        throw Object.assign(new Error(`${dir} still holds ${left.slice(0, 5).join(', ')} after build account ${account} `
-            + 'emptied it: left as it is for an administrator'), { code: 'sandbox_unavailable', sandboxStart: true });
+    for (const dir of full) {
+        let left;
+        try {
+            left = fs.readdirSync(dir);
+        } catch (e) {
+            if (e.code !== 'ENOENT') throw e;
+            fs.mkdirSync(dir);
+            continue;
+        }
+        if (left.length) {
+            // The account never ran (no password, a logon Windows refused):
+            // that is the fault to name, with its own code.
+            if (isSandboxFault(failure)) throw failure;
+            const why = failure ? ` (${firstLine(failure.output || failure.message)})` : '';
+            throw slotFault(`${dir} still holds ${left.slice(0, 5).join(', ')} after build account ${account} `
+                + `emptied it${why}: left as it is for an administrator`);
+        }
     }
 }
 
@@ -366,45 +403,57 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
     let stopTail = null;
     let logs = null;
     try {
-        const workspace = path.join(workspaceRoot, account);
+        // The account's three folders, siblings in a parent no account
+        // writes: the workspace, its profile for this build (temp files), and
+        // its package caches (withCaches). Not subfolders of the workspace: a
+        // site served from `.` would publish them.
+        fs.mkdirSync(workspaceRoot, { recursive: true });
+        const workspace = plainRoot(path.join(workspaceRoot, account));
+        const homeDir = plainRoot(`${workspace}.home`);
+        const cacheDir = plainRoot(`${workspace}.cache`);
+        logs = await openLogs(workspaceRoot, account);
+        const logDir = path.dirname(logs.installLog);
+
         // Wiped first, not after: a crash mid-build leaves a dirty folder
         // rather than an orphaned account, and the NEXT use is what cleans it.
+        // By the account itself, both in one logon: it wrote them, and can
+        // have left a link anywhere in them (emptyAsAccount).
         //
         // Emptied, never removed. The folder carries the ACL that lets this
         // account in, and a folder deleted and made again inherits
         // ProgramData's instead, so Windows refused to start the build there
         // ("Access is denied") on every build after the first.
-        emptyDir(workspace);
-        if (scopeWorkspace) await scopeWorkspace(workspace, account);
-        logs = await openLogs(workspaceRoot, account);
-        // Asynchronous: a repository that commits its dependencies is as many
-        // files as a build, and a synchronous copy holds the backend for it.
-        await fs.promises.cp(staging, workspace, { recursive: true });
-
-        // The account's profile for this build (npm's cache, temp files).
-        // A sibling of the workspace, not a subfolder: a site served from `.`
-        // would publish it. Emptied each build like the workspace, except the
-        // package caches (`emptyHome`), unless its list is not the one it was
-        // given: then the account may have opened what it holds to another,
-        // and it is emptied whole, caches included, by the account itself,
-        // before the list is set (emptyAsAccount). Once, on the first build
-        // after an update, since the account cannot change that list any more.
-        // The folder alone first, its list next, its subfolders last: made
-        // before the list, AppData and the rest were the backend's own, with
-        // no entry for the account, which then could not remove them, and a
-        // host's first build refused its slot. The parent is written by no
-        // account, so making the folder itself follows no link.
-        const homeDir = `${workspace}.home`;
-        fs.mkdirSync(homeDir, { recursive: true });
+        await emptyAsAccount([workspace, homeDir], account, { launch: runLauncher, logDir });
+        // Each list on an empty folder, so it reaches nothing a link points
+        // at. The caches are kept, unless their list is not the one they were
+        // given: then the account may have opened them to another, and they
+        // are emptied first, by the account. Once, on the first build after
+        // an update, since the account cannot change that list any more.
         if (scopeWorkspace) {
-            await scopeWorkspace(homeDir, account, {
+            await scopeWorkspace(workspace, account);
+            await scopeWorkspace(homeDir, account);
+            await scopeWorkspace(cacheDir, account, {
                 beforeReplace: async () => {
-                    say.log(`the profile of build account ${account} is emptied once, package caches included\n`);
-                    await emptyAsAccount(homeDir, account, { launch: runLauncher, logDir: path.dirname(logs.installLog) });
+                    if (fs.readdirSync(cacheDir).length) say.log(`the package caches of build account ${account} are emptied once\n`);
+                    await emptyAsAccount([cacheDir], account, { launch: runLauncher, logDir });
                 }
             });
         }
-        emptyHome(homeDir);
+        // Checked again now that the lists are set, before the backend writes
+        // in them: until a list was exact, another account could still write
+        // the folder, and turn it into a junction once empty.
+        for (const dir of [workspace, homeDir]) {
+            if (!isPlainDir(dir) || fs.readdirSync(dir).length) {
+                throw slotFault(`${dir} changed while its access list was set: left as it is for an administrator`);
+            }
+        }
+        // The profile's folders after its list: made before it, they were the
+        // backend's own, with no entry for the account, which then could not
+        // remove them, and a host's first build refused its slot.
+        for (const sub of PROFILE_FOLDERS) fs.mkdirSync(path.join(homeDir, sub));
+        // Asynchronous: a repository that commits its dependencies is as many
+        // files as a build, and a synchronous copy holds the backend for it.
+        await fs.promises.cp(staging, workspace, { recursive: true });
 
         // On the copy, never on the clone: a dependency this build has no use
         // for is dropped here rather than downloaded again on every deployment.
@@ -419,7 +468,8 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         stopTail = tailLogs({ installLog: logs.installLog, buildLog: logs.buildLog, installCmd, buildCmd, report: say });
         try {
             await runLauncher({
-                workspace, homeDir, account, installCmd: installCmd || '', buildCmd, timeoutMs, signal, buildEnv,
+                workspace, homeDir, account, installCmd: installCmd || '', buildCmd, timeoutMs, signal,
+                buildEnv: withCaches(buildEnv, cacheDir),
                 installLog: logs.installLog, buildLog: logs.buildLog
             });
         } catch (e) {
@@ -460,4 +510,4 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
     }
 }
 
-module.exports = { buildInSandbox, scopeWorkspace, openLogs, emptyAsAccount };
+module.exports = { buildInSandbox, scopeWorkspace, openLogs, emptyAsAccount, plainRoot };

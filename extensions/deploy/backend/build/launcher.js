@@ -140,7 +140,50 @@ const PURGE_CMD = 'rd /s /q "%AEGIS_PURGE_TARGET%"';
  * Whether the folder is gone is not read from the exit code of `rd`: the
  * caller checks the folder itself afterwards.
  */
-async function runAsAccount({ account, target, logDir, timeoutMs = 120000 },
+function runAsAccount({ account, target, logDir, timeoutMs = 120000 }, deps = {}) {
+    return runFixed({ account, buildCmd: PURGE_CMD, buildEnv: { AEGIS_PURGE_TARGET: target }, logDir, timeoutMs }, deps);
+}
+
+/**
+ * The fixed command a build account runs to empty folders of its own and keep
+ * each folder: from inside it, `rd /s /q .` removes everything it holds and
+ * fails on the folder itself, which is the command's current folder. So the
+ * folder keeps the access list it was given. `rd` removes a junction or a
+ * mount point it meets without entering it. `&&`: a folder that is not there
+ * leaves the command where it started, and nothing is removed there.
+ */
+function emptyCommand(count) {
+    return Array.from({ length: count }, (_, i) => `(cd /d "%AEGIS_EMPTY_${i + 1}%" && rd /s /q .)`).join(' & ');
+}
+
+/**
+ * Empties `dirs` as `account` (a build account), in one logon, under the
+ * account's own token: what it wrote is removed with its rights alone, and
+ * the backend never walks a tree the account could change under it. Each path
+ * travels in the environment, never on the command line, and must be a full
+ * path below a parent: run from anywhere else, the command would empty that.
+ *
+ * Whether each folder is empty is not read from the exit code (`rd` on the
+ * current folder always fails): the caller lists each folder afterwards.
+ */
+async function emptyFolders({ account, dirs, logDir, timeoutMs = 120000 }, deps = {}) {
+    if (!Array.isArray(dirs) || !dirs.length) throw new TypeError('emptyFolders needs at least one folder');
+    const buildEnv = {};
+    dirs.forEach((dir, i) => {
+        if (typeof dir !== 'string' || !path.isAbsolute(dir) || path.dirname(dir) === dir || /["%]/.test(dir)) {
+            throw new TypeError(`emptyFolders takes a full path below a parent, not ${JSON.stringify(dir)}`);
+        }
+        buildEnv[`AEGIS_EMPTY_${i + 1}`] = dir;
+    });
+    return runFixed({ account, buildCmd: emptyCommand(dirs.length), buildEnv, logDir, timeoutMs }, deps);
+}
+
+/**
+ * Runs a fixed command as `account`, from System32, with no profile: what
+ * runAsAccount and emptyFolders share. The command takes nothing from a user;
+ * what it acts on comes in `buildEnv`.
+ */
+async function runFixed({ account, buildCmd, buildEnv, logDir, timeoutMs },
     { launch = runLauncher, makeDir = (dir) => require('./symlinkGuard').makeSystemDir(dir) } = {}) {
     makeDir(logDir);
     const id = crypto.randomBytes(16).toString('hex');
@@ -149,8 +192,8 @@ async function runAsAccount({ account, target, logDir, timeoutMs = 120000 },
     const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
     try {
         await launch({
-            workspace: path.join(root, 'System32'), account, installCmd: '', buildCmd: PURGE_CMD, timeoutMs,
-            buildEnv: { AEGIS_PURGE_TARGET: target }, installLog, buildLog
+            workspace: path.join(root, 'System32'), account, installCmd: '', buildCmd, timeoutMs,
+            buildEnv, installLog, buildLog
         });
     } catch (e) {
         let printed = '';
@@ -164,4 +207,4 @@ async function runAsAccount({ account, target, logDir, timeoutMs = 120000 },
     }
 }
 
-module.exports = { runLauncher, runAsAccount, buildSafeEnv, SANDBOX_START_EXIT, PURGE_CMD };
+module.exports = { runLauncher, runAsAccount, emptyFolders, buildSafeEnv, SANDBOX_START_EXIT, PURGE_CMD };
