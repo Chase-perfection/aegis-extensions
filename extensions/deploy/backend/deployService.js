@@ -158,6 +158,9 @@ function repointCurrent({ slug, tenantPaths, project, sha, oldSha, report }) {
 }
 
 /** Refusals that already name what to change. Kept as they are. */
+/** What the run console says for secrets_unavailable, in place of the key path. */
+const SECRETS_UNAVAILABLE_LINE = 'The secrets store of this server is not protected, so the deployment stopped. The server log names the cause.';
+
 const NAMED = [
     'needs_build', 'no_index', 'not_a_site', 'no_root_dir', 'bad_root_dir', 'unsafe_symlink',
     'build_failed', 'runtime_missing', 'build_account_unconfigured', 'sandbox_unavailable', 'bad_site_config', 'bad_deploy_manifest',
@@ -189,6 +192,9 @@ const NAMED = [
  */
 function reasonFor(e) {
     if (NAMED.includes(e.code)) return e.code;
+    // The machine key could not be locked down. Its message names the key's
+    // folder and the entries left on it: the log gets it, the answer does not.
+    if (e.code === 'key_acl_failed') return 'secrets_unavailable';
     // execFile could not start the program at all: git or pwsh is not on the
     // PATH of the account the backend runs as, which on an installed Aegis is
     // SYSTEM and not the operator's own shell.
@@ -697,7 +703,7 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
         // its answer: `deploy_failed` is the catch-all reason, and on its own it
         // sends an operator to check a branch when what actually failed was git
         // missing from the PATH or a rename on a locked folder.
-        e.detail = cloner.redact(e.output || e.message || '');
+        e.detail = reason === 'secrets_unavailable' ? SECRETS_UNAVAILABLE_LINE : cloner.redact(e.output || e.message || '');
 
         if (run) {
             runs.log(run, e.detail);
@@ -706,7 +712,7 @@ async function deployNow({ app, slug, tenantPaths, project, trigger, actor, run,
 
         // The token lives in the git URL, so anything git printed gets redacted
         // before it reaches the log.
-        console.warn(`[Deploy] ${slug}: ${project.id} failed (${reason}) ${e.detail}`);
+        console.warn(`[Deploy] ${slug}: ${project.id} failed (${reason}) ${reason === 'secrets_unavailable' ? e.message : e.detail}`);
         e.reason = reason;
         throw e;
     } finally {

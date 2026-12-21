@@ -1634,6 +1634,8 @@
             'deploy_ref_no_sandbox', 'The build sandbox accounts are missing on the host'],
         sandbox_unavailable: ['deploy_new_sandbox_down', 'The build sandbox on this server could not start a process, so nothing of the project ran. The console above names the build account and the reason. An administrator repairs it on the host, usually by running the Deploy host setup again.',
             'deploy_ref_sandbox_down', 'The build sandbox could not start on the host'],
+        // The machine key could not be locked down; the detail stays in the log.
+        secrets_unavailable: ['deploy_new_secrets_unavailable', 'The secrets store of this server is not protected, so the deployment stopped before it started. An administrator finds the cause in the server log.'],
         tool_missing: ['deploy_new_tool_missing', 'This server could not start git or pwsh. Check both are on the PATH of the account Aegis runs as.',
             'deploy_ref_tool_missing', 'git or pwsh could not be started'],
         runtime_missing: ['deploy_new_runtime_missing', 'Python or Node is not installed for all users on this server. Open the Deploy extension in Extensions and click Install what is missing.',
@@ -2386,7 +2388,12 @@
     function paintHero() {
         var connected = !!(appInfo && appInfo.connected);
         var steps = document.getElementById('deploy-hero-steps');
-        if (steps) steps.hidden = !connected;
+        if (steps) steps.hidden = !connected || deployOff;
+        var primary = document.getElementById('deploy-hero-primary');
+        var secondary = document.getElementById('deploy-hero-secondary');
+        // Nothing on the page switches Deploy back on, so nothing is offered.
+        if (primary) primary.hidden = deployOff;
+        if (secondary) secondary.hidden = deployOff;
 
         // The key goes on the element, not just the text: core's
         // `applyTranslations` repaints every [data-i18n] node on a language
@@ -2399,6 +2406,12 @@
             node.textContent = tr(key, fallback);
         };
 
+        if (deployOff) {
+            say('deploy-hero-title', 'deploy_hero_title_off', 'Deploy is switched off on this server');
+            say('deploy-hero-body', 'deploy_hero_body_off',
+                'No project can be listed or deployed until an administrator of the server switches it back on.');
+            return;
+        }
         say('deploy-hero-title',
             connected ? 'deploy_hero_title_ready' : 'deploy_hero_title',
             connected ? 'Deploy your first site' : 'Connect a repository and Aegis takes it from there');
@@ -2416,8 +2429,6 @@
             connected ? 'deploy_hero_manage' : 'deploy_hero_paste',
             connected ? 'Review the GitHub connection' : 'Paste a repository URL');
 
-        var primary = document.getElementById('deploy-hero-primary');
-        var secondary = document.getElementById('deploy-hero-secondary');
         if (primary) primary.href = connected ? '#new' : '#github';
         if (secondary) secondary.href = connected ? '#github' : '#new';
     }
@@ -5097,6 +5108,7 @@
         bad_env_target: ['deploy_env_err_target', 'Pick where the variable applies.'],
         no_entries: ['deploy_env_err_empty', 'Fill in a name before saving.'],
         unknown_env_key: ['deploy_env_err_gone', 'That variable is already gone. Reload the page.'],
+        secrets_unavailable: ['deploy_env_err_secrets', 'The secrets store of this server is not protected, so the variable was not saved. An administrator finds the cause in the server log.'],
         env_write_failed: ['deploy_env_err_write',
             'Aegis could not write the project record. The backend log has the detail.']
     };
@@ -7954,10 +7966,16 @@
         }
     }
 
+    /** Set by loadProjects when the host answered deploy_not_enabled. */
+    var deployOff = false;
+
     function loadProjects() {
         return window.api('/api/deploy/projects')
             .then(function (r) { return readJson(r, '/api/deploy/projects'); })
             .then(function (p) {
+                // A member never reads /status, so this answer is where they
+                // learn that the host switched Deploy off (503).
+                deployOff = !!(p && p.error === 'deploy_not_enabled');
                 projects = (p && p.projects) || [];
                 announceCommits(projects);
                 syncCommitWatch();

@@ -575,6 +575,16 @@ function originFor(req) {
     return machineStore.publicBaseUrl() || `${req.protocol}://${req.get('host')}`;
 }
 
+/**
+ * What a failed deployment may tell the page: the tool's redacted output, or
+ * nothing when the machine key is unusable (its message names the key's folder
+ * and its access entries, which stay in the server log).
+ */
+function clientDetail(e) {
+    if (e.code === 'key_acl_failed' || e.reason === 'secrets_unavailable') return undefined;
+    return e.detail || e.message;
+}
+
 /** Turns a GitHub API failure into a reason the page can act on. */
 function ghError(res, e, where) {
     const status = e.status === 401 || e.status === 403 ? 502 : (e.status === 504 ? 504 : 502);
@@ -1791,7 +1801,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 // What the tool printed, token redacted. It names the
                 // repository and the branch, so only the source owner reads it.
                 detail: !req.params.id || sourceVisible(req, projectStore.getProject(req.tenantPaths, req.params.id))
-                    ? (e.detail || e.message) : undefined,
+                    ? clientDetail(e) : undefined,
                 // Set when the refusal came with a folder worth pointing at, so
                 // the page can name it instead of asking the operator to guess.
                 suggestRootDir: e.rootDir || undefined,
@@ -1928,7 +1938,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 // What the tool printed, token redacted. It names the
                 // repository and the branch, so only the source owner reads it.
                 detail: !req.params.id || sourceVisible(req, projectStore.getProject(req.tenantPaths, req.params.id))
-                    ? (e.detail || e.message) : undefined,
+                    ? clientDetail(e) : undefined,
                 // Set when the refusal came with a folder worth pointing at, so
                 // the page can name it instead of asking the operator to guess.
                 suggestRootDir: e.rootDir || undefined,
@@ -2074,7 +2084,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 error: reason,
                 runId: run.id,
                 branch,
-                detail: e.detail || e.message,
+                detail: clientDetail(e),
                 suggestRootDir: e.rootDir || undefined,
                 // What to install, when the refusal is `needs_dependencies`.
                 needs: e.needs || undefined
@@ -2323,7 +2333,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         } catch (e) {
             const reason = e.reason || 'deploy_failed';
             return res.status(reason === 'needs_build' || reason === 'no_index' ? 422 : 502).json({
-                success: false, runId: run.id, error: reason, detail: e.detail || e.message
+                success: false, runId: run.id, error: reason, detail: clientDetail(e)
             });
         }
     });
@@ -2940,6 +2950,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         try {
             env = projectEnv.setMany(project, entries);
         } catch (e) {
+            if (e.code === 'key_acl_failed') {
+                console.error(`[Deploy] ${req.tenant.slug}: variables of ${project.id} not saved: ${e.message}`);
+                return res.status(503).json({ success: false, error: 'secrets_unavailable' });
+            }
             // Every refusal from projectEnv names what to change, so it is the
             // answer rather than a 500 with a generic message.
             return res.status(400).json({ success: false, error: e.code || 'bad_env', detail: e.message });
