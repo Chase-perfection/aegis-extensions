@@ -2,7 +2,13 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
-## 0.2.26
+## 0.2.27
+
+0.2.26 was tagged but never built: its release build stopped on the test below.
+
+- A folder given as a certificate or key file is refused as unreadable on every
+  file system. On Linux it was refused as outside the tenant, because the check
+  for a second name of a file also counted a folder's links.
 
 - Security: a site's rights are set on its served folder and its data folder
   alone, and reach what is inside by inheritance. Aegis no longer walks the
