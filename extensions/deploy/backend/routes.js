@@ -675,35 +675,70 @@ function registerPublic(router, { resolver, moduleGate }) {
 }
 
 /** Routes below the session wall. The module gate is already mounted. */
-/** `router` with a check in front of every `/api/deploy/projects/:id` route. */
-function guardPreviews(router, allowed) {
+/**
+ * `router` with a check on every `/api/deploy/projects/:id` route.
+ *
+ * The check goes right after the last of the route's opt-in and role checks,
+ * first when it has neither. Before the role check, a member asking an
+ * administrator route would get 404 for a preview they may not see and 403 for
+ * any other id, and so learn that the preview exists; before the opt-in check,
+ * 404 against 503 tells the same thing on an install with Deploy turned off.
+ * After them, the answer is the same whatever the id, and an administrator
+ * meets the check as before.
+ */
+function guardPreviews(router, allowed, goesBefore) {
     const guard = (req, res, next) => (allowed(req)
         ? next()
         : res.status(404).json({ success: false, error: 'unknown_project' }));
     const wrapped = Object.create(router);
     for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
         if (typeof router[method] !== 'function') continue;
-        wrapped[method] = (routePath, ...chain) => (
-            typeof routePath === 'string' && routePath.startsWith('/api/deploy/projects/:id')
-                ? router[method](routePath, guard, ...chain)
-                : router[method](routePath, ...chain));
+        wrapped[method] = (routePath, ...chain) => {
+            if (typeof routePath !== 'string' || !routePath.startsWith('/api/deploy/projects/:id')) {
+                return router[method](routePath, ...chain);
+            }
+            let at = 0;
+            chain.forEach((handler, i) => { if (goesBefore(handler)) at = i + 1; });
+            return router[method](routePath, ...chain.slice(0, at), guard, ...chain.slice(at));
+        };
     }
     return wrapped;
 }
 
+/**
+ * Core's `requireRole`, remembering each check it hands out so that
+ * `guardPreviews` can find it in a route. Absent, it stays absent.
+ */
+function rememberRoleChecks(requireRole) {
+    const checks = new WeakSet();
+    const remembering = typeof requireRole === 'function'
+        ? (role) => {
+            const check = requireRole(role);
+            if (typeof check === 'function') checks.add(check);
+            return check;
+        }
+        : requireRole;
+    return { requireRole: remembering, isRoleCheck: (handler) => checks.has(handler) };
+}
+
 function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot }) {
-    // Every route on one project goes through this first. A preview's id is
-    // derived from its branch, so it is guessable, and a route that read the
-    // record directly would let anyone confirm, read or change a preview of a
-    // source that is not theirs. One wrapper rather than a line per route: a
-    // route added later is covered without anyone remembering to.
+    // Every route on one project goes through this check, right after its
+    // opt-in and role checks if it has them. A preview's id is derived from
+    // its branch, so it is guessable, and a route that read the record
+    // directly would let anyone confirm, read or change a preview of a source
+    // that is not theirs. One wrapper rather than a line per route: a route
+    // added later is covered without anyone remembering to. Every role check
+    // of this extension comes from the `requireRole` below, the sub-routers'
+    // included.
+    const roles = rememberRoleChecks(requireRole);
+    requireRole = roles.requireRole;
     router = guardPreviews(router, (req) => {
         const id = req.params && req.params.id;
         if (!id || !projectStore.PROJECT_ID_RE.test(id)) return true;
         const p = projectStore.getProject(req.tenantPaths, id);
         if (!p || !p.parentId) return true;
         return ownership.canSeePrivate(req.user, p, (pid) => projectStore.getProject(req.tenantPaths, pid));
-    });
+    }, (handler) => handler === requireOptIn || roles.isRoleCheck(handler));
     // The tenant journal and the Windows log, for what a protected site's
     // visitors do. Core's `recordSiteEvent(slug, event)` is fire and forget.
     // Absent on an Aegis that predates it: the guard then keeps its console
@@ -2147,7 +2182,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return res.status(404).json({ success: false, error: 'unknown_run' });
         }
         const run = runs.get(req.tenant.slug, req.params.id);
-        if (!run) return res.status(404).json({ success: false, error: 'unknown_run' });
+        // A run of a preview the caller cannot see answers like no run, as it
+        // does on the read: its id would otherwise confirm the branch.
+        if (!run || !runView(req, { projectId: run.projectId })) {
+            return res.status(404).json({ success: false, error: 'unknown_run' });
+        }
         if (!runs.cancel(run)) {
             return res.status(409).json({ success: false, error: 'already_finished' });
         }
@@ -3178,11 +3217,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * (a key, in a combined PEM) is never sent.
      */
     router.get('/api/deploy/projects/:id/tls/certificate', requireOptIn, requireRole('admin'), (req, res) => {
-        if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
-            return res.status(404).json({ success: false, error: 'unknown_project' });
-        }
-        const project = projectStore.getProject(req.tenantPaths, req.params.id);
-        const tls = (project && project.tls) || {};
+        // No project answers like a preview the caller cannot see, so the
+        // two cannot be told apart.
+        const project = projectOr404(req, res);
+        if (!project) return undefined;
+        const tls = project.tls || {};
         let pem = null;
         let filename = `${req.params.id}.crt`;
         if (tls.generated === true) {

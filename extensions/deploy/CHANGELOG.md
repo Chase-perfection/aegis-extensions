@@ -4,6 +4,15 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- A member gets the same answer from every admin route, whatever the id: the
+  role is checked before the preview guard, so a member can no longer tell a
+  hidden preview from a visible one or from no project.
+- An administrator who does not own a preview gets `404 unknown_project` for it
+  on `tls/certificate`, as for an unknown id. With Deploy turned off, `stats`,
+  `preview.png` and `icon` answer `503` for every id. Cancelling a run of a
+  preview the caller cannot see answers `404 unknown_run`.
+- Known limit: deleting a site still answers `409 busy` while a preview the
+  caller cannot see is deploying.
 - A certificate or key path must lie inside the tenant's folder and outside
   `deploy\sites\`. `POST /api/deploy/projects/:id/tls` answers
   `400 cert_path_outside_tenant` or `400 key_path_outside_tenant` for a path
