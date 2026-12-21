@@ -523,3 +523,138 @@ test('real icacls: the local Guest (LG) left on a folder makes protectDir fail (
         fs.rmSync(parent, { recursive: true, force: true });
     }
 });
+
+/*
+ * Reading and replacing a folder's access list by SID, for the folders a
+ * sandbox account works in. Never by name (the hosts are localised), never
+ * through a link (`/L` on every call), and a list that cannot be read is an
+ * error, never "no entry".
+ */
+
+/** A runner whose `/save` answers `sddl`, and which records every call. */
+function saveRun(sddl, { sid = 'S-1-5-21-111-222-333-1001' } = {}) {
+    const calls = [];
+    const run = (cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === 'whoami') return `"host\\svc","${sid}"\r\n`;
+        if (cmd === 'icacls' && args[1] === '/save') {
+            fs.writeFileSync(args[2], Buffer.from(`\uFEFFx\r\n${typeof sddl === 'function' ? sddl(calls) : sddl}\r\n`, 'utf16le'));
+        }
+        return '';
+    };
+    return { run, calls };
+}
+
+const SITE = 'S-1-5-21-111-222-333-1005';
+
+test('daclEntries reads aliases, full SIDs, flags and masks', () => {
+    const { run } = saveRun(`D:PAI(A;OICI;FA;;;SY)(A;OICIID;0x1301bf;;;${SITE})(D;OICI;0x100116;;;BU)(A;OICIIO;GA;;;CO)(A;;FR;;;S-1-5-32-546)`);
+    assert.deepStrictEqual(keyAcl.daclEntries('C:\\x\\data', { run }), [
+        { type: 'A', flags: ['OI', 'CI'], mask: 0x1f01ff, sid: 'S-1-5-18' },
+        { type: 'A', flags: ['OI', 'CI', 'ID'], mask: 0x1301bf, sid: SITE },
+        { type: 'D', flags: ['OI', 'CI'], mask: 0x100116, sid: 'S-1-5-32-545' },
+        { type: 'A', flags: ['OI', 'CI', 'IO'], mask: 0x10000000, sid: 'S-1-3-0' },
+        { type: 'A', flags: [], mask: 0x120089, sid: 'S-1-5-32-546' }
+    ]);
+});
+
+test('daclEntries throws on an entry it cannot read, never reads it as absent', () => {
+    for (const sddl of [
+        `D:PAI(A;OICI;FA;;;SY)(XA;OICI;FA;;;WD;(Member_of {SID(BA)}))`,
+        `D:PAI(OA;;CC;bf967aba-0de6-11d0-a285-00aa003049e2;;${SITE})`,
+        `D:PAI(A;OICI;FA;;;ZZ)`
+    ]) {
+        const { run } = saveRun(sddl);
+        assert.throws(() => keyAcl.daclEntries('C:\\x\\data', { run }), (e) => e.code === 'key_acl_failed', sddl);
+    }
+});
+
+test('daclEntries names every call with /L', () => {
+    const { run, calls } = saveRun('D:PAI(A;OICI;FA;;;SY)');
+    keyAcl.daclEntries('C:\\x\\data', { run });
+    for (const [cmd, args] of calls.filter((c) => c[0] === 'icacls')) assert.ok(args.includes('/L'), `${cmd} ${args.join(' ')}`);
+});
+
+test('hasExplicitGrant: an explicit inheritable allow for the SID, with at least the right', () => {
+    const has = (sddl, sid, right) => keyAcl.hasExplicitGrant('C:\\x\\data', sid, right, saveRun(sddl));
+    assert.strictEqual(has(`D:AI(A;OICI;0x1301bf;;;${SITE})`, SITE, 'M'), true);
+    assert.strictEqual(has(`D:AI(A;OICI;FA;;;${SITE})`, SITE, 'M'), true, 'full control holds modify');
+    assert.strictEqual(has(`D:AI(A;OICIID;0x1301bf;;;${SITE})`, SITE, 'M'), false, 'inherited');
+    assert.strictEqual(has(`D:AI(A;OICIIO;0x1301bf;;;${SITE})`, SITE, 'M'), false, 'inherit only');
+    assert.strictEqual(has(`D:AI(A;CI;0x1301bf;;;${SITE})`, SITE, 'M'), false, 'not carried to files');
+    assert.strictEqual(has(`D:AI(A;OICI;0x1200a9;;;${SITE})`, SITE, 'M'), false, 'read only');
+    assert.strictEqual(has(`D:AI(A;OICI;0x1301bf;;;S-1-5-21-111-222-333-1006)`, SITE, 'M'), false, 'another SID');
+    assert.strictEqual(has(`D:AI(A;OICI;0x1200a9;;;${SITE})`, SITE, 'RX'), true);
+});
+
+test('hasExplicitGrant throws when the list cannot be read', () => {
+    const run = (cmd) => {
+        if (cmd === 'whoami') return '"host\\svc","S-1-5-18"\r\n';
+        throw Object.assign(new Error('Command failed'), { stderr: 'Access is denied.' });
+    };
+    assert.throws(() => keyAcl.hasExplicitGrant('C:\\x\\data', SITE, 'M', { run }), (e) => e.code === 'key_acl_failed');
+});
+
+const BUILD_ENTRIES = [
+    { sid: 'S-1-5-18', rights: 'F' },
+    { sid: 'S-1-5-32-544', rights: 'F' },
+    { sid: SITE, rights: 'M' },
+    { sid: 'S-1-3-4', rights: 'M' }
+];
+
+test('exactDacl replaces the list, removes what it did not grant, by SID and with /L on each call', () => {
+    const { run, calls } = saveRun((c) => (c.filter((x) => x[1][1] === '/save').length === 1
+        ? `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)(A;OICI;FA;;;WD)(D;OICI;FA;;;SY)`
+        : `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)`));
+    keyAcl.exactDacl('C:\\x\\ws', BUILD_ENTRIES, { run });
+    const icacls = calls.filter((c) => c[0] === 'icacls').map((c) => c[1]);
+    assert.deepStrictEqual(icacls[0], ['C:\\x\\ws', '/inheritance:r', '/grant:r',
+        '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${SITE}:(OI)(CI)M`, '*S-1-3-4:(OI)(CI)M', '/L']);
+    assert.ok(icacls.some((a) => a[1] === '/remove:g' && a.includes('*S-1-1-0')), 'Everyone removed');
+    assert.ok(icacls.some((a) => a[1] === '/remove:d' && a.includes('*S-1-5-18')), 'deny removed');
+    for (const a of icacls) assert.ok(a.includes('/L'), a.join(' '));
+});
+
+test('exactDacl throws when an entry it did not grant is still there', () => {
+    const { run } = saveRun(`D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)(A;OICI;FA;;;WD)`);
+    assert.throws(() => keyAcl.exactDacl('C:\\x\\ws', BUILD_ENTRIES, { run }), (e) => e.code === 'key_acl_failed' && /WD|S-1-1-0/.test(e.message));
+});
+
+test('daclMatches: protected, exactly the entries, at their masks; a read error is no match', () => {
+    const exact = `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)`;
+    const matches = (sddl) => keyAcl.daclMatches('C:\\x\\ws', BUILD_ENTRIES, saveRun(sddl));
+    assert.strictEqual(matches(exact), true);
+    assert.strictEqual(matches(exact.replace('D:PAI', 'D:AI')), false, 'inheritance not cut');
+    assert.strictEqual(matches(`${exact}(A;OICI;FA;;;WD)`), false, 'one entry more');
+    assert.strictEqual(matches(exact.replace(`0x1301bf;;;${SITE}`, `FA;;;${SITE}`)), false, 'full control for the account');
+    assert.strictEqual(matches(exact.replace('(A;OICI;0x1301bf;;;OW)', '')), false, 'owner rights missing');
+    assert.strictEqual(matches(`${exact}(D;OICI;FA;;;BU)`), false, 'a deny entry');
+    const fails = (cmd) => {
+        if (cmd === 'whoami') return '"host\\svc","S-1-5-18"\r\n';
+        throw Object.assign(new Error('Command failed'), { stderr: 'Access is denied.' });
+    };
+    assert.strictEqual(keyAcl.daclMatches('C:\\x\\ws', BUILD_ENTRIES, { run: fails }), false);
+});
+
+test('real icacls: exactDacl removes an Everyone entry and a deny it did not grant (Windows)', { skip: process.platform !== 'win32' }, () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-exact-'));
+    const dir = path.join(parent, 'ws');
+    const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+    const me = /"(S-1-[0-9-]+)"/.exec(execFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))[1];
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'f.txt'), 'f');
+    const entries = [{ sid: me, rights: 'F' }, { sid: 'S-1-5-18', rights: 'F' }, { sid: 'S-1-5-32-546', rights: 'M' }, { sid: 'S-1-3-4', rights: 'M' }];
+    try {
+        execFileSync(icacls, [dir, '/grant', '*S-1-1-0:(OI)(CI)F', '/Q']);
+        execFileSync(icacls, [dir, '/deny', '*S-1-5-7:(OI)(CI)(W)', '/Q']);
+        assert.strictEqual(keyAcl.daclMatches(dir, entries), false);
+        keyAcl.exactDacl(dir, entries);
+        assert.strictEqual(keyAcl.daclMatches(dir, entries), true);
+        const sddl = (() => { execFileSync(icacls, [dir, '/save', path.join(parent, 'acl')]); return fs.readFileSync(path.join(parent, 'acl')).toString('utf16le'); })();
+        assert.doesNotMatch(sddl, /;WD\)|S-1-1-0|\(D;/, sddl);
+        assert.strictEqual(keyAcl.hasExplicitGrant(dir, 'S-1-5-32-546', 'M'), true);
+    } finally {
+        // This user keeps full control in the list it set: no reset needed.
+        fs.rmSync(parent, { recursive: true, force: true });
+    }
+});
