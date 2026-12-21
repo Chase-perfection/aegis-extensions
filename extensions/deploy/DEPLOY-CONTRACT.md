@@ -1622,7 +1622,9 @@ Under the tenant's deploy folder, one folder per project:
 | `releases/<sha>/` | The versions kept for a rollback. For a project served by a process, also the folder its process runs in | Read and execute on the one it runs from |
 | `staging/`, `build-output/` | Aegis's own working folders | Nothing |
 
-Aegis grants these rights itself, with `icacls`, before every start. None of
+Aegis grants these rights itself, with `icacls`, before every start, on the
+folder alone and never by walking its tree: inheritance carries the entry to
+what is inside, and a junction inside is never followed. None of
 them is for an operator to set by hand, and a folder replaced by a publish gets
 its grant back on the next start.
 
@@ -2136,7 +2138,7 @@ the runtime spawn reaches it makes that structural rather than a rule somebody
 has to remember.
 
 Two ACL grants, not one widened grant. `grantAccess` gives the runtime account
-`(OI)(CI)(RX)` on `current/`: it serves that folder and has no business changing
+`(OI)(CI)(RX)` on `current/` (the folder itself, no `/T`): it serves that folder and has no business changing
 it, because a process that can rewrite what it serves can serve something nobody
 deployed. `grantData` gives `(OI)(CI)(M)` on `data/` and nothing else. Modify and
 not full control, so the account writes its files and does not rewrite the ACL

@@ -4,6 +4,18 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- Security: a site's rights are set on its served folder and its data folder
+  alone, and reach what is inside by inheritance. Aegis no longer walks the
+  tree, so a junction a site placed in its own folders can no longer earn it
+  write access outside its project. A subfolder whose inheritance was cut by
+  hand does not get the right back: a new account is refused there, which is
+  the safe side. A missing data folder now stops the start instead of being
+  skipped.
+- Operators of an earlier version: search each fixed volume for entries of a
+  site account outside its project (`icacls <volume>\ /findsid *<SID> /T /C /Q`)
+  and remove the ones that are not inherited with `icacls <folder>
+  /remove:g *<SID>`, without `/T`.
+
 - A visit counts once, when the page is sent in full or the client hangs up,
   with the address read when the request arrived: a slow client no longer
   goes uncounted, and a closed connection no longer loses its address.
