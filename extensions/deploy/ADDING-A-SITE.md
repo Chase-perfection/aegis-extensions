@@ -352,12 +352,13 @@ Where things are on the server, under
 |---|---|---|
 | `current\` | The published code and its installed dependencies | read |
 | `data\` | `AEGIS_DATA_DIR`: the database, uploads. Survives every deployment | read and write |
-| `run-home\<port>\` | Its `TEMP` and profile, and `server.log`, everything it printed | read and write |
+| `run-home\<port>\` | Its `TEMP` and profile | read and write |
 
 Aegis sets these rights itself before every start. If the start fails, the
 console says which Windows error refused it and what to run; the table is
-**When the process does not start** in the contract, and `server.log` holds
-what the application printed before it stopped.
+**When the process does not start** in the contract. What the application
+printed before it stopped is in `sites\<id>\run-logs\<port>.log`, which only
+administrators of the server can open.
 
 ## When something is refused
 
