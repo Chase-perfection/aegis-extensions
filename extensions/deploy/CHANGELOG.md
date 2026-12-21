@@ -4,6 +4,10 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- A visit counts once, when the page is sent in full or the client hangs up,
+  with the address read when the request arrived: a slow client no longer
+  goes uncounted, and a closed connection no longer loses its address.
+
 - The TLS key folder is restricted when the service runs as the built-in
   Administrator: the host writes that account as `LA` in an access list, which
   was read as a stranger and stopped the restriction. A probe file now shows
