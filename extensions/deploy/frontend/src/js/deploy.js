@@ -5525,7 +5525,10 @@
      * afternoon in an application that was working the whole time.
      */
     function renderNetworkBlock(box) {
-        var net = networkInfo || {};
+        // Not read: the status is for administrators. Saying nothing beats
+        // reading an unknown as "this machine only".
+        if (!networkInfo) return;
+        var net = networkInfo;
         var block = el('div', 'dep-net');
         block.appendChild(el('h2', 'dep-auth-site-sub', tr('deploy_net_title', 'Reachability')));
 
@@ -7958,8 +7961,16 @@
 
     function load() {
         return window.api('/api/deploy/status')
-            .then(function (r) { return readJson(r, '/api/deploy/status'); })
+            .then(function (r) {
+                // Refused to a member: the status names the server's
+                // interfaces and build accounts. Decided on the answer rather
+                // than on isAdmin, which reads false when /auth/me fails.
+                return r.status === 403 ? null : readJson(r, '/api/deploy/status');
+            })
             .then(function (data) {
+                // What a member reads needs none of it: the projects they may
+                // see, without the setup steps only an administrator can take.
+                if (data === null) return loadProjects();
                 if (!data || !data.success) throw new Error('status payload not usable');
                 if (!renderReadiness(data)) {
                     // The host has not opted in. Nothing else on this page can do

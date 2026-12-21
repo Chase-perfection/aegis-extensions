@@ -824,8 +824,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * What this install can actually do. The page renders itself from this
      * rather than assuming, because three of the four states here are ones an
      * operator has to fix on the host.
+     *
+     * Administrators only: it names this server's network interfaces and the
+     * state of its build accounts. No opt-in check, unlike the other admin
+     * routes, because this is the answer that says Deploy is switched off.
      */
-    router.get('/api/deploy/status', (req, res) => {
+    router.get('/api/deploy/status', requireRole('admin'), (req, res) => {
         const status = machineStore.publicStatus(req.tenant.slug, String(req.user.id));
         res.json({
             success: true,
