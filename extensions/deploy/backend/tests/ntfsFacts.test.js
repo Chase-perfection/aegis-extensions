@@ -406,7 +406,7 @@ test('rename moves a junction itself, and is refused while a process holds somet
     fs.writeFileSync(file, 'x');
     const script = "$f = [IO.File]::Open($env:AEGIS_HELD_FILE, 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Seconds 60";
     const ps = spawn(H.system32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
-        { env: { ...process.env, AEGIS_HELD_FILE: file }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+        { env: H.windowsPowerShellEnv({ AEGIS_HELD_FILE: file }), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     t.after(() => { try { ps.kill(); } catch (_) { /* gone */ } });
     await new Promise((resolve, reject) => {
         ps.stdout.on('data', (b) => { if (/held/.test(String(b))) resolve(); });
@@ -742,5 +742,5 @@ function owners(w) {
     const script = "Get-ChildItem -LiteralPath $env:AEGIS_OWNERS_OF -Recurse -Force | ForEach-Object { $_.FullName } | ForEach-Object { $_; (Get-Acl -LiteralPath $_).GetOwner([Security.Principal.SecurityIdentifier]).Value }; "
         + '$env:AEGIS_OWNERS_OF; (Get-Acl -LiteralPath $env:AEGIS_OWNERS_OF).GetOwner([Security.Principal.SecurityIdentifier]).Value';
     return execFileSync(H.system32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
-        { encoding: 'utf8', windowsHide: true, env: { ...process.env, AEGIS_OWNERS_OF: w } }).trim();
+        { encoding: 'utf8', windowsHide: true, env: H.windowsPowerShellEnv({ AEGIS_OWNERS_OF: w }) }).trim();
 }

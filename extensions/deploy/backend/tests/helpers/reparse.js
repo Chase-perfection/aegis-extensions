@@ -143,7 +143,7 @@ function mountPoints(items) {
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
         {
             encoding: 'utf8', windowsHide: true, timeout: 120000,
-            env: { ...process.env, AEGIS_REPARSE_JSON: JSON.stringify(items) }
+            env: windowsPowerShellEnv({ AEGIS_REPARSE_JSON: JSON.stringify(items) })
         });
     return JSON.parse(out.trim());
 }
@@ -221,4 +221,14 @@ function removeNoFollow(p) {
     try { fs.rmdirSync(p); } catch (_) { /* left */ }
 }
 
-module.exports = { system32, cmd, junction, mountPoints, icacls, saveDacl, daclLines, aces, currentSid, removeNoFollow };
+/**
+ * The environment for a Windows PowerShell 5.1 child. A runner that also has
+ * PowerShell 7 exports its module path, and 5.1 then cannot load Get-Acl.
+ */
+function windowsPowerShellEnv(extra) {
+    const env = Object.assign({}, process.env, extra);
+    for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+    return env;
+}
+
+module.exports = { windowsPowerShellEnv, system32, cmd, junction, mountPoints, icacls, saveDacl, daclLines, aces, currentSid, removeNoFollow };
