@@ -315,6 +315,39 @@ function firstLine(text) {
 }
 
 /**
+ * Empties `dir`, a folder of a build account whose access list is not the
+ * one it was given, under that account's token and never as SYSTEM: other
+ * accounts may still write a folder that was opened to them, and the backend
+ * does not walk a tree someone else can change under it. The account removes
+ * the folder (`runAsAccount`, `rd /s /q`, which removes a junction without
+ * entering it); one it removed whole is made again, empty, by the backend, in
+ * a parent no account writes. Anything still in it is refused: no list is set
+ * over it, since inheritance would carry the account's right to what it holds.
+ */
+async function emptyAsAccount(dir, account, { launch, logDir }) {
+    // Already empty (a folder just made, a fresh host): no logon, and nothing
+    // for an account that holds no entry on it yet to fail on.
+    if (!fs.readdirSync(dir).length) return;
+    try {
+        await require('./launcher').runAsAccount({ account, target: dir, logDir }, launch ? { launch } : {});
+    } catch (e) {
+        // What is left decides, below.
+    }
+    let left;
+    try {
+        left = fs.readdirSync(dir);
+    } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+        fs.mkdirSync(dir);
+        return;
+    }
+    if (left.length) {
+        throw Object.assign(new Error(`${dir} still holds ${left.slice(0, 5).join(', ')} after build account ${account} `
+            + 'emptied it: left as it is for an administrator'), { code: 'sandbox_unavailable', sandboxStart: true });
+    }
+}
+
+/**
  * The logs of one build: a pair of fresh names in `<account>.logs` beside the
  * workspace, a folder only SYSTEM and Administrators open. Never in the
  * workspace, which the account writes (a link there would send SYSTEM's log
@@ -353,16 +386,16 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // would publish it. Emptied each build like the workspace, except the
         // package caches (`emptyHome`), unless its list is not the one it was
         // given: then the account may have opened what it holds to another,
-        // and it is emptied whole, caches included, before the list is set.
-        // Once, on the first build after an update, since the account cannot
-        // change that list any more.
+        // and it is emptied whole, caches included, by the account itself,
+        // before the list is set (emptyAsAccount). Once, on the first build
+        // after an update, since the account cannot change that list any more.
         const homeDir = `${workspace}.home`;
         emptyHome(homeDir);
         if (scopeWorkspace) {
             await scopeWorkspace(homeDir, account, {
                 beforeReplace: async () => {
                     say.log(`the profile of build account ${account} is emptied once, package caches included\n`);
-                    for (const name of fs.readdirSync(homeDir)) await removeTree(path.join(homeDir, name), { why: 'job-ended' });
+                    await emptyAsAccount(homeDir, account, { launch: runLauncher, logDir: path.dirname(logs.installLog) });
                 }
             });
         }
@@ -421,4 +454,4 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
     }
 }
 
-module.exports = { buildInSandbox, scopeWorkspace, openLogs };
+module.exports = { buildInSandbox, scopeWorkspace, openLogs, emptyAsAccount };

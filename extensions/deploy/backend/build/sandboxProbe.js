@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { assertNoSymlinks, removeTree } = require('./symlinkGuard');
+const { assertNoSymlinks } = require('./symlinkGuard');
 
 /** Long enough for a cold logon on a loaded host, short enough to hold no slot for long. */
 const PROBE_TIMEOUT_MS = 30000;
@@ -46,10 +46,15 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, 
     try {
         const workspace = path.join(workspaceRoot, account);
         fs.mkdirSync(workspace, { recursive: true });
+        // Required here and not at load: builder.js is the larger module, and
+        // the logs are the one thing the probe shares with a build.
+        const builder = require('./builder');
+        logs = await builder.openLogs(workspaceRoot, account);
         // Only when the list is not already exact, and then never through a
-        // link the last build left: the workspace is not emptied here, so a
-        // link found in it is removed with what it holds, and the list is
-        // set on the empty folder.
+        // link the last build left: the workspace is not emptied here, so one
+        // with a link in it is emptied by the account itself, never walked by
+        // the backend, and the list is set on the empty folder; what the
+        // account could not remove fails the probe (builder.emptyAsAccount).
         if (scopeWorkspace) {
             await scopeWorkspace(workspace, account, {
                 beforeReplace: async () => {
@@ -57,14 +62,11 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, 
                         assertNoSymlinks(workspace);
                     } catch (e) {
                         if (e.code !== 'unsafe_symlink') throw e;
-                        for (const name of fs.readdirSync(workspace)) await removeTree(path.join(workspace, name), { why: 'job-ended' });
+                        await builder.emptyAsAccount(workspace, account, { launch: runLauncher, logDir: path.dirname(logs.installLog) });
                     }
                 }
             });
         }
-        // Required here and not at load: builder.js is the larger module, and
-        // the logs are the one thing the probe shares with a build.
-        logs = await require('./builder').openLogs(workspaceRoot, account);
         await runLauncher({
             workspace, account, installCmd: '', buildCmd: 'exit 0', timeoutMs: PROBE_TIMEOUT_MS,
             installLog: logs.installLog, buildLog: logs.buildLog
