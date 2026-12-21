@@ -638,8 +638,8 @@ test('a key of the tenant\'s own is restricted to the service when it is saved',
     assert.strictEqual(protectedNow(own.keyFile), 1, 'the key is restricted once');
     assert.strictEqual(protectedNow(own.certFile), 0, 'a certificate is public and left as it is');
     if (WIN) {
-        // `(I)` marks an entry inherited from the folder, `BUILTIN\Users` among
-        // them on a data root. None may be left on the key.
+        // `(I)` marks an entry inherited from the folder. None may be left on
+        // the key.
         const acl = execFileSync(path.join(process.env.SystemRoot, 'System32', 'icacls.exe'), [own.keyFile], { encoding: 'utf8' });
         assert.ok(!acl.includes('(I)'), `the key still inherits: ${acl}`);
     }
@@ -882,4 +882,62 @@ test('a generated pair that gained a hard link is made again when its site start
     assert.ok(fs.readFileSync(path.join(trap, 'k.key')).equals(oldKey), 'the link keeps the old key only');
     const secure = await getHttps(port);
     assert.strictEqual(secure.ok, true, `expected https to answer, got ${secure.error}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* what is restricted, and when                                        */
+/* ------------------------------------------------------------------ */
+
+test('a file named as the key that is not a private key is never restricted', async () => {
+    const dir = path.join(ALPHA.root, 'deploy', 'own-notkey');
+    fs.mkdirSync(dir, { recursive: true });
+    const notKey = path.join(dir, 'settings.key');
+    fs.writeFileSync(notKey, '{"not":"a key"}');
+    protectCalls.length = 0;
+    const off = await postTls(makeIdle('notkey-off'), { enabled: false, certFile: OWN_CERT, keyFile: notKey });
+    assert.strictEqual(off.status, 200, JSON.stringify(off.body));
+    const on = await postTls(makeIdle('notkey-on'), { enabled: true, certFile: OWN_CERT, keyFile: notKey });
+    assert.strictEqual(on.status, 400, JSON.stringify(on.body));
+    assert.strictEqual(on.body.error, 'tls_cert_unreadable');
+    assert.strictEqual(protectedNow(notKey), 0);
+});
+
+test('switching off with no path sent restricts the key the record already names', async () => {
+    const own = ownPair('own-acl-off-stored');
+    const id = makeIdle('acl-off-stored', { enabled: true, certFile: own.certFile, keyFile: own.keyFile });
+    protectCalls.length = 0;
+    const off = await postTls(id, { enabled: false });
+    assert.strictEqual(off.status, 200, JSON.stringify(off.body));
+    assert.strictEqual(protectedNow(own.keyFile), 1);
+
+    // A stored key refused for its place is left alone, and switching off still works.
+    const legacy = makeIdle('acl-off-legacy', { enabled: true, certFile: BETA_CERT, keyFile: BETA_KEY });
+    protectCalls.length = 0;
+    const legacyOff = await postTls(legacy, { enabled: false });
+    assert.strictEqual(legacyOff.status, 200, JSON.stringify(legacyOff.body));
+    assert.strictEqual(protectedNow(BETA_KEY), 0);
+});
+
+test('a protected site whose certificate cannot be made stays down, never in clear', async (t) => {
+    protectFails = true;
+    t.after(() => { protectFails = false; });
+    // A tenant of its own: no authority yet, so making one fails as well.
+    const GAMMA = pathsFor('gamma');
+    fs.mkdirSync(GAMMA.root, { recursive: true });
+    const port = await freePort();
+    const id = 'gen-fail';
+    projectStore.saveProject(GAMMA, {
+        id, name: id, repoUrl: 'https://github.com/example/x', port, notices: { inject: false },
+        auth: { method: 'ldap', enabled: true, allowedGroups: ['Ops'] }
+    });
+    t.after(() => siteServer.stopSiteFor('gamma', id));
+    const current = projectStore.currentDir(GAMMA, id);
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, 'index.html'), 'must not be served');
+    errors.length = 0;
+    const server = siteServer.startSiteFor({ slug: 'gamma', tenantPaths: GAMMA, project: projectStore.getProject(GAMMA, id) });
+    assert.strictEqual(server, null, 'the site must not start');
+    assert.ok(errors.some((l) => l.includes(id)), JSON.stringify(errors));
+    assert.strictEqual((await getHttp(port)).ok, false, 'nothing in clear');
+    assert.strictEqual((await getHttps(port)).ok, false, 'nothing encrypted');
 });

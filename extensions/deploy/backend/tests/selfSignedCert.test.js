@@ -367,3 +367,42 @@ test('a pair marked generated but not where Aegis writes one is refused, not mad
     assert.throws(() => ssc.ensureFor(tp, project, opts()), (e) => e.code === 'tls_path_outside_tenant');
     assert.strictEqual(fs.readFileSync(keyFile, 'utf8'), own.key, 'nothing written over it');
 });
+
+test('a key is restricted while its file is still empty, before any byte of it is written', () => {
+    const tp = tmpTenant();
+    const sizes = [];
+    const project = { id: 'site-m' };
+    ssc.ensureFor(tp, project, { want: true, protectKey: (f) => sizes.push(fs.statSync(f).size) });
+    assert.deepStrictEqual(sizes, [0, 0], 'the authority key and the site key');
+    assert.match(fs.readFileSync(project.tls.keyFile, 'utf8'), /PRIVATE KEY/);
+    assert.match(fs.readFileSync(path.join(ssc.certsDir(tp), 'ca', 'ca.key'), 'utf8'), /PRIVATE KEY/);
+});
+
+test('a pair that cannot be put in place whole is left as it was', (t) => {
+    const tp = tmpTenant();
+    const first = { id: 'site-n' };
+    ssc.ensureFor(tp, first, opts({ want: true }));
+    const { certFile, keyFile } = first.tls;
+    const oldCert = fs.readFileSync(certFile, 'utf8');
+    const oldKey = fs.readFileSync(keyFile, 'utf8');
+    // The second new file to reach its name fails, as when another account
+    // holds the file open without sharing delete.
+    const realRename = fs.renameSync;
+    let placed = 0;
+    fs.renameSync = (from, to) => {
+        if (String(from).endsWith('.tmp') && (to === certFile || to === keyFile)) {
+            placed += 1;
+            if (placed === 2) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        }
+        return realRename(from, to);
+    };
+    t.after(() => { fs.renameSync = realRename; });
+    // No record: a new pair is made under the same names, over the old one.
+    const again = { id: 'site-n' };
+    assert.throws(() => ssc.ensureFor(tp, again, opts({ want: true })), /busy/);
+    fs.renameSync = realRename;
+    assert.strictEqual(again.tls, undefined, 'nothing switched on');
+    assert.strictEqual(fs.readFileSync(certFile, 'utf8'), oldCert, 'the old certificate is in place');
+    assert.strictEqual(fs.readFileSync(keyFile, 'utf8'), oldKey, 'the old key is in place');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(keyFile)).filter((n) => n.startsWith('.')), [], 'nothing left behind');
+});

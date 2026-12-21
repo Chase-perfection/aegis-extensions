@@ -278,6 +278,23 @@ test('the key hook runs once, on the key, only once every check has passed', (t)
     refused(failed, 'keyFile', 'unprotected');
 });
 
+test('the key hook never touches a file that does not read as a private key', () => {
+    const seen = [];
+    const hook = (f) => seen.push(f);
+    const notKey = path.join(OWN_DIR, 'settings.key');
+    fs.writeFileSync(notKey, '{"not":"a key"}');
+    const v = confineTls(ALPHA, { keyFile: notKey }, { protectKey: hook });
+    refused(v, 'keyFile', 'unreadable');
+    // A certificate named as the key is not a key either.
+    refused(confineTls(ALPHA, { keyFile: OWN_CERT }, { protectKey: hook }), 'keyFile', 'unreadable');
+    const big = path.join(OWN_DIR, 'big.key');
+    fs.writeFileSync(big, Buffer.alloc(1024 * 1024 + 1, 0x41));
+    refused(confineTls(ALPHA, { keyFile: big }, { protectKey: hook }), 'keyFile', 'unreadable');
+    assert.deepStrictEqual(seen, []);
+    // Without the hook, nothing changes: the bytes are read as they are.
+    assert.strictEqual(confineTls(ALPHA, { keyFile: notKey }).ok, true);
+});
+
 test('every descriptor is closed, including the first when the second is refused', (t) => {
     const link = betaHardLink();
     if (!link) return t.skip('this volume made no hard link');
