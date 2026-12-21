@@ -185,15 +185,20 @@ outside the folder, copy the files in and save HTTPS again, or save it with both
 fields empty to have Aegis make a pair.
 
 A file copied into the tenant folder can be read by every local account, the
-accounts that run other tenants' sites included. So when you save, Aegis
-restricts the key to the service: inheritance is cut, and only SYSTEM and the
-account the service runs as keep access, as for a key Aegis generates. After
-that, an administrator who wants to read or rewrite the key has to grant
-themselves access again first (the file's owner can), or take ownership. If Aegis cannot restrict it, the save is refused with
-`tls_key_protect_failed` and nothing changes: check that the service account
-can change the file's permissions, then save again. When you replace the files
-for a renewal, write new files and save HTTPS again: a new file inherits the
-folder's ACL until it is saved.
+accounts that run other tenants' sites included. So Aegis restricts the key to
+the service when you save, and again every time the site starts: inheritance is
+cut, and only SYSTEM and the account the service runs as keep access, as for a
+key Aegis generates. A key written by a renewal is restricted when the site
+restarts to load it. After that, an administrator who wants to read or rewrite
+the key has to grant themselves access again first (the file's owner can), or
+take ownership. If Aegis cannot restrict it, the save is refused with
+`tls_key_protect_failed` and nothing changes, and at start the site stays
+stopped: check that the service account can change the file's permissions,
+then save again or restart the site.
+
+A pair Aegis generated that gains a second name (a hard link made by somebody
+else) is made again when the site starts, or when you save HTTPS with both
+fields empty.
 
 Sessions live in memory, so a backend restart logs everyone out of every
 protected site. A session ends eight hours after login, or after thirty minutes

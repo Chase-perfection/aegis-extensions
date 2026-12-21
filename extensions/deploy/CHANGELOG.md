@@ -21,9 +21,13 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   access for every local account. A key that cannot be restricted is refused
   with `400 tls_key_protect_failed`, on `POST .../tls` and on `POST .../auth`
   when it switches a stored pair on.
+- The operator's key is restricted again every time its site starts, which
+  covers a renewal that writes a new file and a pair saved before this
+  release. A site whose key cannot be restricted at start stays stopped.
 - A generated pair is written under fresh names and renamed into place, so a
-  hard link to the old files does not reach the new ones, and saving HTTPS with
-  both fields empty replaces a generated pair that has a second name.
+  hard link to the old files does not reach the new ones. A generated pair
+  that has a second name is made again when its site starts, and when HTTPS is
+  saved with both fields empty.
 - A folder or file name ending with a dot or a space is refused as malformed,
   and a path that is itself a link leading nowhere is refused as outside the
   tenant.

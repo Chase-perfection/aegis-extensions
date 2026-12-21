@@ -1344,14 +1344,19 @@ inheritance cut, only SYSTEM and the service account left. That happens on
 there, and when the protection route switches a stored pair of the operator's
 on. A file refused for its place is never touched. After this an administrator
 who is not the file's owner has to grant themselves access again, or take
-ownership, to read or rewrite it. A renewal that writes a new file is
-restricted when HTTPS is saved again. At start, a protected site whose stored
-key of the operator's cannot be restricted stays stopped, in clear as in TLS.
+ownership, to read or rewrite it. The key of the operator's is restricted
+again every time its site starts, so a renewal that writes a new file, or a
+pair saved before keys were restricted, is restricted at the next start. A site
+whose key of the operator's cannot be restricted at start stays stopped, in
+clear as in TLS, whether it is protected or not.
 
 A pair Aegis generates is written under fresh names and renamed over the old
 ones, so a hard link someone made to the old files keeps the old files only.
-Saving HTTPS with both fields empty drops a generated pair that has gained a
-second name, and makes a new one.
+A generated pair that has gained a second name is made again, under the same
+names, when its site starts and when HTTPS is saved with both fields empty.
+That holds only while the record names the place Aegis writes the pair
+(`deploy\certs\<id>.crt` and `.key`), inside the tenant folder; anywhere
+else the pair is refused and the site stays stopped.
 
 | Code | Status | Meaning | What the administrator does |
 |---|---|---|---|
