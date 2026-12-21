@@ -923,6 +923,38 @@ test('declining the confirmation opens nothing and sends nothing more', async ()
   }
 });
 
+// Removing a project whose folder still holds a file in use: the backend
+// answers 409 project_busy and keeps the project. The administrator is told to
+// try again, not that Aegis failed. Only the DELETE is answered here: a stub
+// key on the project path would also swallow every GET under it.
+test('a removal refused because a file is in use says so and asks to try again', async () => {
+  const { page, close } = await openPage(browser, server.url + '/pages/deploy.html',
+    Object.assign(stubs([PROJECT]), { '/auth/me': ME_ADMIN }));
+  try {
+    page.on('dialog', (d) => d.accept());
+    await page.waitForSelector('#deploy-projects .dep-card .dep-btn-danger:not([disabled])', { timeout: 5000 });
+    await page.evaluate(function () {
+      var real = window.api;
+      window.api = function (url, init) {
+        if (!init || init.method !== 'DELETE') return real.apply(this, arguments);
+        return Promise.resolve(new Response(JSON.stringify({ success: false, error: 'project_busy' }),
+          { status: 409, headers: { 'content-type': 'application/json' } }));
+      };
+    });
+    await page.$eval('#deploy-projects .dep-card .dep-btn-danger', (b) => b.click());
+    await page.waitForFunction(function () {
+      var n = document.getElementById('deploy-projects-note');
+      return !!n && !n.hidden && n.textContent.trim().length > 0;
+    }, { timeout: 5000 });
+
+    const note = await page.$eval('#deploy-projects-note', (n) => n.textContent.trim());
+    assert.strictEqual(note, 'Un fichier de ce projet est en cours d\'utilisation. Réessayez dans un instant.',
+      'a file in use reads as a failure of Aegis rather than a wait');
+  } finally {
+    await close();
+  }
+});
+
 // The status is for administrators: a member is refused it, and still gets the
 // projects they may read, with no error over the page.
 test('a member refused the status still sees the projects and no error', async () => {

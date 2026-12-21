@@ -268,6 +268,40 @@ test("every tab a preview offers renders its own panel, with nothing on the cons
   }
 });
 
+// A preview is removed through the same DELETE route as a project, so a file
+// still in use answers 409 project_busy for it too. The administrator reads
+// that it is a wait, not that Aegis could not deploy the branch.
+test('a preview removal refused because a file is in use says so and asks to try again', async () => {
+  const { page, close } = await openPage(browser, pageUrl('project/site-a/previews'),
+    Object.assign(stubs(), {
+      '/auth/me': { success: true, loggedIn: true, role: 'admin', user: { email: 'tester@example.com', role: 'admin' } }
+    }));
+  try {
+    page.on('dialog', (d) => d.accept());
+    const drop = '#deploy-detail-body .dep-listrow .dep-btn-danger:not([disabled])';
+    await page.waitForSelector(drop, { timeout: 5000 });
+    await page.evaluate(function () {
+      var real = window.api;
+      window.api = function (url, init) {
+        if (!init || init.method !== 'DELETE') return real.apply(this, arguments);
+        return Promise.resolve(new Response(JSON.stringify({ success: false, error: 'project_busy' }),
+          { status: 409, headers: { 'content-type': 'application/json' } }));
+      };
+    });
+    await page.$eval(drop, (b) => b.click());
+    await page.waitForFunction(function () {
+      var n = document.querySelector('#deploy-detail-body .dep-env > .dep-note');
+      return !!n && !n.hidden && n.textContent.trim().length > 0 && n.textContent.indexOf('Enregistrement') === -1;
+    }, { timeout: 5000 });
+
+    const note = await page.$eval('#deploy-detail-body .dep-env > .dep-note', (n) => n.textContent.trim());
+    assert.strictEqual(note, 'Un fichier de ce projet est en cours d\'utilisation. Réessayez dans un instant.',
+      'a file in use reads as a failure to deploy the branch');
+  } finally {
+    await close();
+  }
+});
+
 test('an id that is neither a project nor a preview still says the project is missing', async () => {
   const { page, close } = await openPage(browser, pageUrl('project/site-b/overview'), stubs());
   try {
