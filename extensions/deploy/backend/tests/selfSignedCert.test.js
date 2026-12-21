@@ -327,3 +327,43 @@ test('the operator\'s own key is restricted when it is switched on, and refused 
     assert.strictEqual(saved, false);
     assert.deepStrictEqual(refused.tls, { enabled: false, certFile, keyFile });
 });
+
+test('a generated pair that gained a hard link is made again, under the same names', (t) => {
+    const tp = tmpTenant();
+    const project = { id: 'site-k' };
+    ssc.ensureFor(tp, project, opts({ want: true }));
+    const { certFile, keyFile } = project.tls;
+    const oldKey = fs.readFileSync(keyFile, 'utf8');
+    const elsewhere = fs.mkdtempSync(path.join(tp.root, 'other-'));
+    try {
+        fs.linkSync(keyFile, path.join(elsewhere, 'k'));
+    } catch (e) {
+        return t.skip(`this volume made no hard link: ${e.code}`);
+    }
+    let saved = 0;
+    assert.strictEqual(ssc.ensureFor(tp, project, opts({ save: () => { saved += 1; } })), true);
+    assert.deepStrictEqual(project.tls, { enabled: true, certFile, keyFile, generated: true });
+    assert.strictEqual(saved, 1);
+    assert.strictEqual(fs.statSync(keyFile).nlink, 1);
+    assert.notStrictEqual(fs.readFileSync(keyFile, 'utf8'), oldKey);
+    assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'k'), 'utf8'), oldKey);
+});
+
+test('a pair marked generated but not where Aegis writes one is refused, not made again', (t) => {
+    const tp = tmpTenant();
+    const dir = path.join(tp.root, 'deploy', 'own');
+    fs.mkdirSync(dir, { recursive: true });
+    const own = ssc.generate(ssc.hostNames(), ssc.generateCa());
+    const certFile = path.join(dir, 'c.crt');
+    const keyFile = path.join(dir, 'c.key');
+    fs.writeFileSync(certFile, own.cert);
+    fs.writeFileSync(keyFile, own.key);
+    try {
+        fs.linkSync(keyFile, path.join(dir, 'twin.key'));
+    } catch (e) {
+        return t.skip(`this volume made no hard link: ${e.code}`);
+    }
+    const project = { id: 'site-l', tls: { enabled: true, generated: true, certFile, keyFile } };
+    assert.throws(() => ssc.ensureFor(tp, project, opts()), (e) => e.code === 'tls_path_outside_tenant');
+    assert.strictEqual(fs.readFileSync(keyFile, 'utf8'), own.key, 'nothing written over it');
+});

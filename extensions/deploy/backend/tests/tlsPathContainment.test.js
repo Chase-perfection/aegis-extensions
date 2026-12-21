@@ -795,3 +795,91 @@ test('a junction that leads nowhere, named as the file itself, is refused as out
         assertRefused(answer, 'key_path_outside_tenant', before);
     }
 });
+
+/* ------------------------------------------------------------------ */
+/* every start of a site                                               */
+/* ------------------------------------------------------------------ */
+
+/** A site of `alpha` with a port and a page, started through the site server. */
+async function startedSite(t, id, tls, extra) {
+    const port = await freePort();
+    makeIdle(id, tls, Object.assign({ port, notices: { inject: false } }, extra));
+    t.after(() => siteServer.stopSiteFor('alpha', id));
+    const current = projectStore.currentDir(ALPHA, id);
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, 'index.html'), `site ${id}`);
+    const server = siteServer.startSiteFor({ slug: 'alpha', tenantPaths: ALPHA, project: projectStore.getProject(ALPHA, id) });
+    if (server) await listening(server);
+    return { port, server };
+}
+
+test('a key of the tenant\'s own is restricted again every time its site starts', async (t) => {
+    // Written after it was saved, as a renewal does, or saved before keys were
+    // restricted: either way the file on disk inherits the folder's ACL.
+    const own = ownPair('own-acl-restart');
+    protectCalls.length = 0;
+    const { port, server } = await startedSite(t, 'acl-restart', { enabled: true, certFile: own.certFile, keyFile: own.keyFile });
+    assert.ok(server, 'the site starts');
+    assert.strictEqual(protectedNow(own.keyFile), 1, 'the key is restricted at start');
+    assert.strictEqual(protectedNow(own.certFile), 0);
+    const secure = await getHttps(port);
+    assert.strictEqual(secure.ok, true, `expected https to answer, got ${secure.error}`);
+    if (WIN) {
+        const acl = execFileSync(path.join(process.env.SystemRoot, 'System32', 'icacls.exe'), [own.keyFile], { encoding: 'utf8' });
+        assert.ok(!acl.includes('(I)'), `the key still inherits: ${acl}`);
+    }
+});
+
+test('a site whose own key cannot be restricted at start stays down, protected or not', async (t) => {
+    protectFails = true;
+    t.after(() => { protectFails = false; });
+    const own = ownPair('own-acl-restart-fail');
+    const tls = { enabled: true, certFile: own.certFile, keyFile: own.keyFile };
+    for (const [id, extra] of [
+        ['acl-restart-fail-gated', { auth: { method: 'ldap', enabled: true, allowedGroups: ['Ops'] } }],
+        ['acl-restart-fail-open', {}]
+    ]) {
+        errors.length = 0;
+        const { port, server } = await startedSite(t, id, tls, extra);
+        assert.strictEqual(server, null, `${id} must not start`);
+        assert.ok(errors.some((l) => l.includes(id)), JSON.stringify(errors));
+        assert.ok(errors.every((l) => !l.includes(own.dir)), `no path in the log: ${JSON.stringify(errors)}`);
+        assert.strictEqual((await getHttp(port)).ok, false, `${id}: nothing in clear`);
+        assert.strictEqual((await getHttps(port)).ok, false, `${id}: nothing encrypted`);
+    }
+});
+
+test('a generated pair that gained a hard link is made again when its site starts', async (t) => {
+    const id = 'relink-start';
+    makeIdle(id);
+    const first = await postTls(id, { enabled: true });
+    assert.strictEqual(first.status, 200, JSON.stringify(first.body));
+    const { certFile, keyFile } = projectStore.getProject(ALPHA, id).tls;
+    const oldKey = fs.readFileSync(keyFile);
+    const trap = projectStore.dataDir(BETA, 'p8');
+    fs.mkdirSync(trap, { recursive: true });
+    try {
+        fs.linkSync(certFile, path.join(trap, 'c.crt'));
+        fs.linkSync(keyFile, path.join(trap, 'k.key'));
+    } catch (e) {
+        return t.skip(`this volume made no hard link: ${e.code}`);
+    }
+
+    const port = await freePort();
+    const record = Object.assign(projectStore.getProject(ALPHA, id), { port, notices: { inject: false } });
+    projectStore.saveProject(ALPHA, record);
+    t.after(() => siteServer.stopSiteFor('alpha', id));
+    const current = projectStore.currentDir(ALPHA, id);
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, 'index.html'), 'made again');
+    const server = siteServer.startSiteFor({ slug: 'alpha', tenantPaths: ALPHA, project: projectStore.getProject(ALPHA, id) });
+    assert.ok(server, 'the site starts on a new pair');
+    await listening(server);
+    const tls = projectStore.getProject(ALPHA, id).tls;
+    assert.deepStrictEqual([tls.certFile, tls.keyFile, tls.generated], [certFile, keyFile, true]);
+    for (const f of [certFile, keyFile]) assert.strictEqual(fs.statSync(f).nlink, 1, path.basename(f));
+    assert.ok(!fs.readFileSync(keyFile).equals(oldKey), 'a new key is made');
+    assert.ok(fs.readFileSync(path.join(trap, 'k.key')).equals(oldKey), 'the link keeps the old key only');
+    const secure = await getHttps(port);
+    assert.strictEqual(secure.ok, true, `expected https to answer, got ${secure.error}`);
+});
