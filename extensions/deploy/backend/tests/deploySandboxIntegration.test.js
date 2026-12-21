@@ -238,10 +238,34 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         const keyAcl = require('../keyAcl');
         const ancestorAcl = require('../ancestorAcl');
         const sid = await ancestorAcl.accountSid(account);
-        for (const dir of [path.join(workspaceRoot, account), path.join(workspaceRoot, `${account}.home`)]) {
+        for (const dir of [path.join(workspaceRoot, account), path.join(workspaceRoot, `${account}.home`), path.join(workspaceRoot, `${account}.cache`)]) {
             const sids = keyAcl.daclEntries(dir).map((e) => e.sid).sort();
             assert.deepStrictEqual(sids, ['S-1-3-4', 'S-1-5-18', 'S-1-5-32-544', sid].sort(), `${dir}: ${JSON.stringify(keyAcl.daclEntries(dir))}`);
         }
+    });
+
+    // What a build leaves in its folders is emptied by the account itself at
+    // the next build, a junction to a folder it cannot write included: the
+    // junction goes and what it names stays. Its package caches are kept.
+    await t.test('a junction a build leaves is removed by the account at the next build, and the caches stay', async (st) => {
+        const H = require('./helpers/reparse');
+        const base = path.join(process.env.ProgramData, `aegis-it-links-${suffix}`);
+        const witness = path.join(base, 'witness');
+        fs.mkdirSync(path.join(witness, 'sub'), { recursive: true });
+        fs.writeFileSync(path.join(witness, 'sub', 'keep.txt'), 'k');
+        st.after(() => H.removeNoFollow(base));
+        const before = H.saveDacl(witness, { tree: true });
+        await build(createPool([account]), {
+            buildCmd: `mklink /J left "${witness}" && mklink /J "%TEMP%\\left" "${witness}" && md "%npm_config_cache%" && echo c>"%npm_config_cache%\\m.txt" && build.cmd`
+        });
+        const workspace = path.join(workspaceRoot, account);
+        assert.ok(fs.existsSync(path.join(workspace, 'left')), 'the build could not leave its junction');
+        await build(createPool([account]), { buildCmd: '(if not exist "%npm_config_cache%\\m.txt" exit 9) && build.cmd' });
+        assert.ok(!fs.existsSync(path.join(workspace, 'left')), 'the junction in the workspace was left');
+        assert.ok(!fs.existsSync(path.join(`${workspace}.home`, 'Temp', 'left')), 'the junction in the profile was left');
+        assert.ok(fs.existsSync(path.join(witness, 'sub', 'keep.txt')), 'the emptying went through a junction');
+        assert.strictEqual(H.saveDacl(witness, { tree: true }), before);
+        assert.ok(fs.existsSync(path.join(`${workspace}.cache`, 'npm', 'm.txt')), 'the caches were emptied');
     });
 
     // The profile folders are the account's to make again: the backend no

@@ -139,3 +139,98 @@ test('a launch without its two log paths is refused before pwsh starts', async (
     }
     assert.strictEqual(seen.calls.length, 0, 'pwsh was started');
 });
+
+/*
+ * Emptying a build account's folders as the account, the folders themselves
+ * kept: the backend never walks a tree the account wrote.
+ */
+
+const { requireRealFs } = require('./helpers/realFs');
+const H = require('./helpers/reparse');
+
+test('emptyFolders empties folders as the account in one logon, with a fixed command and the paths out of the command line', async (t) => {
+    const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-empty-logs-'));
+    t.after(() => fs.rmSync(logDir, { recursive: true, force: true }));
+    const dirs = ['C:\\ProgramData\\Aegis\\deploy-build\\aegis-build-01', 'C:\\ProgramData\\Aegis\\deploy-build\\aegis-build-01.home'];
+    const launched = [];
+    await launcher.emptyFolders({ account: 'aegis-build-01', dirs, logDir }, {
+        makeDir: () => { },
+        launch: async (o) => { launched.push(o); fs.writeFileSync(o.buildLog, 'x'); }
+    });
+    assert.strictEqual(launched.length, 1);
+    const o = launched[0];
+    assert.strictEqual(o.account, 'aegis-build-01');
+    assert.strictEqual(o.installCmd, '');
+    assert.strictEqual(o.buildCmd, '(cd /d "%AEGIS_EMPTY_1%" && rd /s /q .) & (cd /d "%AEGIS_EMPTY_2%" && rd /s /q .)');
+    assert.deepStrictEqual(o.buildEnv, { AEGIS_EMPTY_1: dirs[0], AEGIS_EMPTY_2: dirs[1] });
+    assert.strictEqual(o.homeDir, undefined, 'no profile');
+    assert.strictEqual(o.workspace.toLowerCase(), path.join(process.env.SystemRoot || 'C:\\Windows', 'System32').toLowerCase());
+    assert.ok(!JSON.stringify([o.workspace, o.installCmd, o.buildCmd]).includes('deploy-build'), 'a folder is on the command line');
+    assert.deepStrictEqual(fs.readdirSync(logDir), [], 'the logs are removed once read');
+});
+
+// `rd /s /q .` run from inside a folder that is not where it should be would
+// empty that folder instead: only a full path below a parent is taken.
+test('emptyFolders refuses a folder that is not a full path below a parent, before any logon', async () => {
+    for (const bad of [[], ['relative\\ws'], ['C:\\'], ['C:\\ws', '']]) {
+        let launched = false;
+        await assert.rejects(launcher.emptyFolders({ account: 'a', dirs: bad, logDir: 'C:\\logs' }, {
+            makeDir: () => { }, launch: async () => { launched = true; }
+        }), TypeError, JSON.stringify(bad));
+        assert.strictEqual(launched, false);
+    }
+});
+
+// The command itself, run by this machine's cmd.exe under the current user:
+// the folder is kept and emptied of everything, hidden and read-only files
+// included; a junction or a mount point in it is removed and what it names
+// left whole; a folder that is not there makes the command touch nothing.
+test('the emptying command keeps the folder, empties it, never enters a link, and touches nothing when the folder is missing', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-empty-cmd-'));
+    t.after(() => H.removeNoFollow(base));
+    const witness = (name) => {
+        const w = path.join(base, name);
+        fs.mkdirSync(path.join(w, 'sub'), { recursive: true });
+        fs.writeFileSync(path.join(w, 'sub', 'keep.txt'), 'k');
+        return w;
+    };
+    const w1 = witness('w1');
+    const w2 = witness('w2');
+    const a = path.join(base, 'a');
+    fs.mkdirSync(path.join(a, 'sub', 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(a, 'f.txt'), 'f');
+    fs.writeFileSync(path.join(a, 'sub', 'deep', 'g.txt'), 'g');
+    fs.writeFileSync(path.join(a, 'ro.txt'), 'r');
+    H.cmd(`attrib +r +h +s "${path.join(a, 'ro.txt')}"`);
+    H.junction(path.join(a, 'classic'), w1);
+    const [set] = H.mountPoints([{ kind: 'volume', link: path.join(a, 'sub', 'vol'), target: w2 }]);
+    assert.ok(set.ok, set.error);
+    const b = path.join(base, 'b');
+    fs.mkdirSync(b);
+    fs.writeFileSync(path.join(b, 'h.txt'), 'h');
+    const cwd = path.join(base, 'cwd');
+    fs.mkdirSync(cwd);
+    fs.writeFileSync(path.join(cwd, 'mine.txt'), 'm');
+    const run = (env) => {
+        let cmdline = null;
+        return launcher.emptyFolders({ account: 'x', dirs: Object.values(env), logDir: base }, {
+            makeDir: () => { },
+            launch: async (o) => { cmdline = o.buildCmd; H.cmd(o.buildCmd, { cwd, env: Object.assign({}, process.env, o.buildEnv) }); }
+        }).then(() => cmdline);
+    };
+    const before = path.join(base, 'acl');
+    fs.mkdirSync(before);
+    const acl1 = H.saveDacl(w1, { tree: true, into: before });
+    const acl2 = H.saveDacl(w2, { tree: true, into: before });
+    await run({ a, b });
+    assert.deepStrictEqual(fs.readdirSync(a), [], 'something was left');
+    assert.deepStrictEqual(fs.readdirSync(b), [], 'the second folder was not emptied');
+    assert.ok(fs.existsSync(path.join(w1, 'sub', 'keep.txt')) && fs.existsSync(path.join(w2, 'sub', 'keep.txt')), 'the command went through a link');
+    assert.strictEqual(H.saveDacl(w1, { tree: true, into: before }), acl1);
+    assert.strictEqual(H.saveDacl(w2, { tree: true, into: before }), acl2);
+    fs.writeFileSync(path.join(b, 'h.txt'), 'h');
+    await run({ missing: path.join(base, 'absent'), b });
+    assert.deepStrictEqual(fs.readdirSync(cwd), ['mine.txt'], 'a missing folder made the command empty where it ran');
+    assert.deepStrictEqual(fs.readdirSync(b), [], 'a missing first folder stopped the second');
+});

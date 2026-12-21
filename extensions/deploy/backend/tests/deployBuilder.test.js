@@ -7,6 +7,33 @@ const os = require('os');
 const path = require('path');
 const { buildInSandbox } = require('../build/builder');
 const { createPool } = require('../build/accountPool');
+const { EventEmitter } = require('events');
+const launcher = require('../build/launcher');
+const builder = require('../build/builder');
+const { scopeWorkspace } = builder;
+const { isPlainDir } = require('../build/symlinkGuard');
+const { requireRealFs } = require('./helpers/realFs');
+const H = require('./helpers/reparse');
+
+/**
+ * A launcher stand-in that plays the account's own emptying for real: the
+ * fixed command it is given, run by this machine's cmd.exe under the current
+ * user, from a folder of its own and with the folders in its environment.
+ * Each such call is pushed on `emptied`; any other launch goes to `next`.
+ */
+function asTheAccount(next = async () => { }, emptied = []) {
+    return async (o) => {
+        const env = o.buildEnv || {};
+        if (!Object.keys(env).some((k) => /^AEGIS_EMPTY_\d+$/.test(k))) return next(o);
+        emptied.push(o);
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-account-cwd-'));
+        try {
+            H.cmd(o.buildCmd, { cwd, env: Object.assign({}, process.env, env) });
+        } finally {
+            fs.rmdirSync(cwd);
+        }
+    };
+}
 
 function tmpStaging(files) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-build-staging-'));
@@ -124,7 +151,7 @@ test('the workspace is wiped before copy, so a stale file from a previous build 
     await buildInSandbox({
         pool, workspaceRoot: root, staging,
         buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
-        runLauncher: async () => {}
+        runLauncher: asTheAccount()
     });
 
     assert.ok(!fs.existsSync(path.join(workspace, 'leftover-from-other-tenant.txt')),
@@ -147,48 +174,198 @@ test('the workspace folder itself survives the wipe, so the ACL setup gave it is
         scopeWorkspace: (dir, account) => {
             scoped.push([dir, account, fs.readdirSync(dir).length]);
         },
-        runLauncher: async () => {}
+        runLauncher: asTheAccount()
     });
 
+    // The account empties the folder and leaves the folder itself, so the
+    // list it was given stays on it.
     assert.strictEqual(fs.statSync(workspace, { bigint: true }).ino, before,
         'the folder must be emptied, not deleted and made again');
     assert.ok(!fs.existsSync(path.join(workspace, 'old')));
-    // A new home is scoped while empty: its folders are made after its list.
-    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 0]],
-        'permissions are reset on the empty workspace before the copy, and on the home beside it');
+    // Each list is set on an empty folder: the profile's folders are made
+    // after it, and the caches beside it are the account's alone.
+    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 0], [`${workspace}.cache`, 'acct-a', 0]],
+        'permissions are reset on the empty workspace before the copy, on the home and on the caches beside it');
 });
 
-test('the package caches survive from one build to the next, the rest of the profile does not', async () => {
+test('the package caches live beside the profile and survive, the whole profile is emptied by its account', async () => {
     const staging = tmpStaging({ 'package.json': '{}' });
     const root = tmpRoot();
     const pool = createPool(['acct-a']);
     const home = path.join(root, 'acct-a.home');
-    const put = (rel) => {
-        fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
-        fs.writeFileSync(path.join(home, rel), 'x');
+    const cache = path.join(root, 'acct-a.cache');
+    const put = (base, rel) => {
+        fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true });
+        fs.writeFileSync(path.join(base, rel), 'x');
     };
-    put('AppData/Local/npm-cache/_cacache/index');
-    put('AppData/Local/pip/Cache/http/entry');
-    put('AppData/Local/pip/pip.log');
-    put('AppData/Local/Temp/left.tmp');
-    put('AppData/Roaming/npm/stray.js');
-    put('Temp/build.tmp');
-    put('.npmrc');
+    // Where the caches were kept before, inside the profile.
+    put(home, 'AppData/Local/npm-cache/_cacache/index');
+    put(home, 'AppData/Local/pip/Cache/http/entry');
+    put(home, 'AppData/Roaming/npm/stray.js');
+    put(home, 'Temp/build.tmp');
+    put(home, '.npmrc');
+    put(cache, 'npm/_cacache/index');
+    put(cache, 'pip/http/entry');
+    const launched = [];
 
     await buildInSandbox({
         pool, workspaceRoot: root, staging,
         buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
-        runLauncher: async () => {}
+        buildEnv: { NPM_CONFIG_REGISTRY: 'https://registry.example' },
+        runLauncher: asTheAccount(async (o) => {
+            launched.push(o);
+            assert.deepStrictEqual(fs.readdirSync(home).sort(), ['AppData', 'Temp']);
+            assert.deepStrictEqual(fs.readdirSync(path.join(home, 'AppData')).sort(), ['Local', 'Roaming']);
+            assert.deepStrictEqual(fs.readdirSync(path.join(home, 'AppData', 'Local')), [], 'the profile was not emptied whole');
+        })
     });
 
-    assert.ok(fs.existsSync(path.join(home, 'AppData/Local/npm-cache/_cacache/index')), 'npm cache kept');
-    assert.ok(fs.existsSync(path.join(home, 'AppData/Local/pip/Cache/http/entry')), 'pip cache kept');
-    for (const gone of ['AppData/Local/pip/pip.log', 'AppData/Local/Temp', 'AppData/Roaming', 'Temp', '.npmrc']) {
-        assert.ok(!fs.existsSync(path.join(home, gone)), `${gone} must not survive into the next build`);
+    assert.ok(fs.existsSync(path.join(cache, 'npm/_cacache/index')), 'npm cache kept');
+    assert.ok(fs.existsSync(path.join(cache, 'pip/http/entry')), 'pip cache kept');
+    assert.strictEqual(launched.length, 1);
+    assert.deepStrictEqual(launched[0].buildEnv, {
+        npm_config_cache: path.join(cache, 'npm'),
+        PIP_CACHE_DIR: path.join(cache, 'pip'),
+        NPM_CONFIG_REGISTRY: 'https://registry.example'
+    });
+    assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('.discard-')), 'something of the account was parked by the backend');
+});
+
+test('a cache place the project sets itself is left to it', async () => {
+    const launched = [];
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: tmpRoot(), staging: tmpStaging({ 'package.json': '{}' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
+        buildEnv: { NPM_CONFIG_CACHE: 'D:\\caches\\npm' },
+        runLauncher: asTheAccount(async (o) => { launched.push(o); })
+    });
+    const names = Object.keys(launched[0].buildEnv);
+    assert.deepStrictEqual(names.filter((n) => n.toLowerCase() === 'npm_config_cache'), ['NPM_CONFIG_CACHE'],
+        'a second name differing only by case reaches the sandbox');
+    assert.strictEqual(launched[0].buildEnv.NPM_CONFIG_CACHE, 'D:\\caches\\npm');
+    assert.ok(names.includes('PIP_CACHE_DIR'));
+});
+
+test('the workspace and the profile are emptied by their account in one logon, before anything is copied', async () => {
+    const root = tmpRoot();
+    const workspace = path.join(root, 'acct-a');
+    const home = `${workspace}.home`;
+    fs.mkdirSync(path.join(workspace, 'node_modules', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, 'node_modules', 'x', 'index.js'), 'x');
+    fs.mkdirSync(path.join(home, 'Temp'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'Temp', 'left.tmp'), 'x');
+    const emptied = [];
+    const play = asTheAccount(async () => { }, emptied);
+    let copiedBefore = null;
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'package.json': '{}' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
+        runLauncher: async (o) => {
+            if (o.buildEnv && o.buildEnv.AEGIS_EMPTY_1) copiedBefore = fs.existsSync(path.join(workspace, 'package.json'));
+            return play(o);
+        }
+    });
+    assert.strictEqual(emptied.length, 1, 'one logon of the account for both folders');
+    const o = emptied[0];
+    assert.strictEqual(o.account, 'acct-a');
+    assert.strictEqual(o.installCmd, '');
+    assert.strictEqual(o.buildCmd, '(cd /d "%AEGIS_EMPTY_1%" && rd /s /q .) & (cd /d "%AEGIS_EMPTY_2%" && rd /s /q .)');
+    assert.deepStrictEqual(o.buildEnv, { AEGIS_EMPTY_1: workspace, AEGIS_EMPTY_2: home });
+    assert.strictEqual(o.homeDir, undefined, 'no profile for the emptying');
+    assert.strictEqual(o.workspace.toLowerCase(), path.join(process.env.SystemRoot || 'C:\\Windows', 'System32').toLowerCase());
+    assert.strictEqual(path.dirname(o.buildLog), path.join(root, 'acct-a.logs'));
+    assert.strictEqual(copiedBefore, false, 'the copy came before the emptying');
+    assert.ok(!fs.existsSync(path.join(workspace, 'node_modules')));
+    assert.ok(fs.existsSync(path.join(workspace, 'package.json')));
+    assert.ok(!fs.existsSync(path.join(home, 'Temp', 'left.tmp')));
+});
+
+/*
+ * A build account writes its workspace and its profile, so it can leave a
+ * link anywhere in them, the folder itself included once it is empty. The
+ * backend runs as SYSTEM: it never lists, parks or deletes what such a link
+ * names. The account empties its own folders; the backend only checks each
+ * folder it names, in a parent no account writes.
+ */
+
+/** A witness folder with a file and a subfolder, and its list saved. */
+function witness(root) {
+    const w = path.join(root, 'witness');
+    fs.mkdirSync(path.join(w, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(w, 'keep.txt'), 'k');
+    fs.writeFileSync(path.join(w, 'sub', 'deep.txt'), 'd');
+    return { dir: w, acl: H.saveDacl(w, { tree: true }) };
+}
+
+function assertWhole(w) {
+    assert.ok(fs.existsSync(path.join(w.dir, 'keep.txt')), 'a file behind the link was removed');
+    assert.ok(fs.existsSync(path.join(w.dir, 'sub', 'deep.txt')), 'a folder behind the link was removed');
+    assert.strictEqual(H.saveDacl(w.dir, { tree: true }), w.acl, 'the list behind the link changed');
+}
+
+/** Waits until nothing parked by the backend is left in `root`, or 3 s. */
+async function parkedGone(root) {
+    for (let i = 0; i < 30 && fs.readdirSync(root).some((n) => n.startsWith('.discard-')); i++) {
+        await new Promise((r) => setTimeout(r, 100));
     }
-    // Parked beside the workspaces, never inside the folders being refilled.
-    assert.ok(!fs.readdirSync(home).some((n) => n.startsWith('.discard-')));
-    assert.ok(!fs.readdirSync(path.join(root, 'acct-a')).some((n) => n.startsWith('.discard-')));
+}
+
+test('a workspace its account turned into a junction is made a folder again, and what it named is left whole', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const w = witness(root);
+    const workspace = path.join(root, 'acct-a');
+    H.junction(workspace, w.dir);
+    const out = await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, runLauncher: asTheAccount()
+    }).catch((e) => e);
+    await parkedGone(root);
+    assertWhole(w);
+    assert.ok(!fs.existsSync(path.join(w.dir, 'index.html')), 'the copy went through the junction');
+    assert.strictEqual(out, workspace, out && out.message);
+    assert.ok(isPlainDir(workspace), 'the workspace is still a link');
+    assert.ok(fs.existsSync(path.join(workspace, 'index.html')));
+});
+
+test('a profile folder its account turned into a junction is removed as a link, and what it named is left whole', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const w = witness(root);
+    fs.mkdirSync(path.join(w.dir, 'Roaming'));
+    fs.writeFileSync(path.join(w.dir, 'Roaming', 'r.txt'), 'r');
+    w.acl = H.saveDacl(w.dir, { tree: true });
+    const home = path.join(root, 'acct-a.home');
+    fs.mkdirSync(home);
+    H.junction(path.join(home, 'AppData'), w.dir);
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, runLauncher: asTheAccount()
+    });
+    await parkedGone(root);
+    assertWhole(w);
+    assert.ok(fs.existsSync(path.join(w.dir, 'Roaming', 'r.txt')), 'a folder behind the link was removed');
+    assert.ok(isPlainDir(path.join(home, 'AppData')), 'the profile still holds the link');
+});
+
+test('a volume junction the account left in its workspace is removed as a link, and what it named is left whole', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const w = witness(root);
+    const workspace = path.join(root, 'acct-a');
+    fs.mkdirSync(workspace);
+    const [set] = H.mountPoints([{ kind: 'volume', link: path.join(workspace, 'node_modules'), target: w.dir }]);
+    assert.ok(set.ok, `the volume junction could not be set: ${set.error}`);
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, runLauncher: asTheAccount()
+    });
+    await parkedGone(root);
+    assertWhole(w);
+    assert.ok(!fs.existsSync(path.join(workspace, 'node_modules')), 'the junction was left in the workspace');
 });
 
 test('a workspace permission failure fails the build and releases the slot', async () => {
@@ -464,13 +641,6 @@ test('an account Windows does not know is a slot fault', async () => {
  * open them to anyone else.
  */
 
-const { EventEmitter } = require('events');
-const launcher = require('../build/launcher');
-const builder = require('../build/builder');
-const { scopeWorkspace } = builder;
-const { requireRealFs } = require('./helpers/realFs');
-const H = require('./helpers/reparse');
-
 test('a cancelled build keeps its account until pwsh has exited', async () => {
     const staging = tmpStaging({ 'package.json': '{}' });
     const root = tmpRoot();
@@ -574,7 +744,7 @@ test('scopeWorkspace gives the account modify and OWNER RIGHTS, by SID, only whe
     assert.deepStrictEqual(order, ['emptied'], 'emptied although the list was exact');
 });
 
-test('real icacls: a build account that opened its folders to everyone gets them back closed, its profile emptied once', async (t) => {
+test('real icacls: a build account that opened its folders to everyone gets them back closed, its caches emptied once', async (t) => {
     if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
     const me = H.currentSid();
     const GUESTS = 'S-1-5-32-546';
@@ -582,12 +752,14 @@ test('real icacls: a build account that opened its folders to everyone gets them
     t.after(() => H.removeNoFollow(root));
     const workspace = path.join(root, 'acct-a');
     const home = `${workspace}.home`;
-    const cache = path.join(home, 'AppData', 'Local', 'npm-cache', 'witness');
+    const caches = `${workspace}.cache`;
+    const cache = path.join(caches, 'npm', 'witness');
     fs.mkdirSync(workspace);
+    fs.mkdirSync(home);
     fs.mkdirSync(path.dirname(cache), { recursive: true });
     fs.writeFileSync(cache, 'cached');
     // What a build account could do before: it had full control.
-    for (const d of [workspace, home]) {
+    for (const d of [workspace, home, caches]) {
         H.icacls([d, '/grant', '*S-1-1-0:(OI)(CI)F', '/Q']);
         H.icacls([d, '/deny', '*S-1-5-18:(OI)(CI)(WD)', '/Q']);
     }
@@ -600,39 +772,36 @@ test('real icacls: a build account that opened its folders to everyone gets them
     const scope = (dir, account, o) => scopeWorkspace(dir, account, Object.assign({}, o, {
         acl, sidOf: async () => GUESTS, traverse: async () => { }, principals: [{ sid: me, rights: 'F' }]
     }));
-    // The removal as the account, played here by a removal that never
-    // follows a link (`rd /s /q` under the account's token on a host).
-    const purged = [];
-    const runLauncher = async (o) => {
-        const target = o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET;
-        if (!target) return;
-        purged.push([o.account, target]);
-        H.removeNoFollow(target);
-    };
+    // The emptying as the account, played by the fixed command under this
+    // user (`rd` under the account's token on a host).
+    const emptied = [];
+    const runLauncher = asTheAccount(async () => { }, emptied);
     const build = () => buildInSandbox({
         pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
         buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope, runLauncher
     });
     await build();
-    assert.deepStrictEqual(purged, [['acct-a', home]], 'the profile was not emptied as the account');
-    for (const d of [workspace, home]) {
+    assert.deepStrictEqual(emptied.map((o) => [o.account, o.buildEnv]), [['acct-a', { AEGIS_EMPTY_1: caches }]],
+        'the caches were not emptied as the account');
+    for (const d of [workspace, home, caches]) {
         const [line] = H.daclLines(H.saveDacl(d));
         assert.doesNotMatch(line, /;WD\)|\(D;/, `${d}: ${line}`);
     }
-    assert.strictEqual(fs.existsSync(cache), false, 'the profile was not emptied under a list the account had changed');
+    assert.strictEqual(fs.existsSync(cache), false, 'the caches were not emptied under a list the account had changed');
     fs.mkdirSync(path.dirname(cache), { recursive: true });
     fs.writeFileSync(cache, 'cached');
     replaced.length = 0;
     await build();
-    assert.ok(fs.existsSync(cache), 'the profile was emptied although its list was exact');
+    assert.ok(fs.existsSync(cache), 'the caches were emptied although their list was exact');
     assert.deepStrictEqual(replaced, [], 'a list already exact was set again');
-    assert.strictEqual(purged.length, 1, 'emptied again although its list was exact');
+    assert.deepStrictEqual(emptied.slice(1).map((o) => o.buildEnv), [{ AEGIS_EMPTY_1: workspace, AEGIS_EMPTY_2: home }],
+        'the second build empties its workspace and its profile, never its caches');
 });
 
-// A profile whose list is not the one it was given may be open to other
-// accounts, which can still write it: the backend never walks it. The account
-// empties it; what is still there after is refused, and no list is set over
-// it (inheritance would carry the account's right to whatever it holds).
+// A profile may have been opened to other accounts, which can still write it:
+// the backend never walks it. The account empties it; what is still there
+// after is refused, and no list is set over it (inheritance would carry the
+// account's right to whatever it holds).
 test('a profile its account could not empty is refused, never walked by the backend, and gets no list', async () => {
     const root = tmpRoot();
     const home = path.join(root, 'acct-a.home');
@@ -652,13 +821,13 @@ test('a profile its account could not empty is refused, never walked by the back
         buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope,
         // The account's removal fails and leaves the file.
         runLauncher: async (o) => {
-            if (o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET) {
-                purged.push(o.buildEnv.AEGIS_PURGE_TARGET);
+            if (o.buildEnv && (o.buildEnv.AEGIS_PURGE_TARGET || o.buildEnv.AEGIS_EMPTY_1)) {
+                purged.push(Object.values(o.buildEnv));
                 throw Object.assign(new Error('command exited 2'), { code: 2 });
             }
         }
     }), (e) => e.code === 'sandbox_unavailable' && /still holds AppData/.test(e.message));
-    assert.deepStrictEqual(purged, [home]);
+    assert.deepStrictEqual(purged, [[home]]);
     assert.deepStrictEqual(replaced, [], 'a list was set over what the account left');
     assert.ok(fs.existsSync(path.join(home, 'AppData', 'Local', 'npm-cache', 'held')), 'the backend walked the profile');
 });
@@ -692,9 +861,52 @@ test('a first build gives the new profile its list while empty, then makes its f
         pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
         buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope,
         // The account can remove nothing the backend made.
-        runLauncher: async (o) => { if (o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET) purged.push(o.buildEnv.AEGIS_PURGE_TARGET); }
+        runLauncher: async (o) => { if (o.buildEnv && (o.buildEnv.AEGIS_PURGE_TARGET || o.buildEnv.AEGIS_EMPTY_1)) purged.push(o.buildEnv); }
     });
     assert.deepStrictEqual(purged, [], 'an account logon to empty a profile nobody wrote');
     assert.ok(replaced.includes(home));
     assert.ok(fs.existsSync(path.join(home, 'AppData', 'Local')), 'the profile folders were not made');
+});
+
+// An account that could not log on emptied nothing: the build says why the
+// slot failed, not that a folder still holds something.
+test('a logon that fails while emptying keeps its own code', async () => {
+    const root = tmpRoot();
+    for (const account of ['acct-a', 'acct-b']) {
+        fs.mkdirSync(path.join(root, account));
+        fs.writeFileSync(path.join(root, account, 'left.txt'), 'x');
+    }
+    let builds = 0;
+    await assert.rejects(buildInSandbox({
+        pool: createPool(['acct-a', 'acct-b']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
+        runLauncher: async ({ account, buildCmd }) => {
+            if (!/AEGIS_EMPTY_1/.test(buildCmd)) builds++;
+            throw Object.assign(new Error(`no stored password for build account ${account}`), { code: 'build_account_unconfigured' });
+        }
+    }), (e) => e.code === 'build_account_unconfigured');
+    assert.strictEqual(builds, 0, 'a build ran in a workspace that was not emptied');
+});
+
+// The folders are checked again once their lists are set, just before the
+// backend writes in them: until a list is exact, another account may still
+// write the folder, and turn it into a junction once it is empty.
+test('a workspace turned into a junction while its list was set gets nothing written through it', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const target = path.join(root, 'witness');
+    fs.mkdirSync(target);
+    const workspace = path.join(root, 'acct-a');
+    const scope = async (dir) => {
+        if (dir !== workspace) return;
+        fs.rmdirSync(dir);
+        H.junction(dir, target);
+    };
+    const out = await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope, runLauncher: asTheAccount()
+    }).catch((e) => e);
+    assert.deepStrictEqual(fs.readdirSync(target), [], 'the copy went through the junction');
+    assert.ok(out instanceof Error && out.code === 'sandbox_unavailable', String(out && out.message));
 });

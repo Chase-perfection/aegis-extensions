@@ -74,6 +74,26 @@ const { scopeWorkspace } = require('../build/builder');
 const { requireRealFs } = require('./helpers/realFs');
 const H = require('./helpers/reparse');
 
+/**
+ * A launcher stand-in that plays the account's own emptying with the fixed
+ * command, run by this machine's cmd.exe under the current user, from a
+ * folder of its own. Pushes `[account, folder]` on `purged` for each folder.
+ */
+function asTheAccount(purged) {
+    return async (o) => {
+        const env = o.buildEnv || {};
+        const dirs = Object.keys(env).filter((k) => /^AEGIS_EMPTY_\d+$/.test(k)).map((k) => env[k]);
+        if (!dirs.length) return;
+        for (const d of dirs) purged.push([o.account, d]);
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-account-cwd-'));
+        try {
+            H.cmd(o.buildCmd, { cwd, env: Object.assign({}, process.env, env) });
+        } finally {
+            fs.rmdirSync(cwd);
+        }
+    };
+}
+
 /** builder.scopeWorkspace with an access list kept in memory. */
 function scopedWith(acl) {
     return (dir, account, opts) => scopeWorkspace(dir, account, Object.assign({}, opts, {
@@ -106,26 +126,28 @@ test('a workspace whose list is not exact and holds a junction: the junction goe
     H.junction(path.join(workspace, 'node_modules'), w);
     const replaced = [];
     const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push([dir, fs.readdirSync(dir)]) };
-    // The account's `rd /s /q`, played by a removal that never follows a link.
     const purged = [];
-    const runLauncher = async (o) => {
-        const target = o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET;
-        if (target) { purged.push([o.account, target]); H.removeNoFollow(target); }
-    };
-    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher, scopeWorkspace: scopedWith(acl) });
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: asTheAccount(purged), scopeWorkspace: scopedWith(acl) });
     assert.deepStrictEqual(purged, [['a', workspace]], 'the workspace was not emptied as the account');
     assert.deepStrictEqual(replaced, [[workspace, []]]);
     assert.strictEqual(H.saveDacl(w, { tree: true }), before, 'the list went through the junction');
     assert.ok(fs.existsSync(path.join(w, 'sub', 'keep.txt')), 'the walk went through the junction');
 });
 
-test('a workspace whose list is not exact and holds no link keeps its files', async () => {
+// Not exact means another account may write it: the backend does not walk it
+// to look for a link either. The account empties it, whatever it holds.
+test('a workspace whose list is not exact is emptied by its account, never walked by the backend', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
     const root = tmpRoot();
-    fs.mkdirSync(path.join(root, 'a', 'node_modules'), { recursive: true });
+    t.after(() => H.removeNoFollow(root));
+    const workspace = path.join(root, 'a');
+    fs.mkdirSync(path.join(workspace, 'node_modules'), { recursive: true });
     const replaced = [];
     const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push([dir, fs.readdirSync(dir)]) };
-    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: async () => { }, scopeWorkspace: scopedWith(acl) });
-    assert.deepStrictEqual(replaced, [[path.join(root, 'a'), ['node_modules']]]);
+    const purged = [];
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: asTheAccount(purged), scopeWorkspace: scopedWith(acl) });
+    assert.deepStrictEqual(purged, [['a', workspace]], 'the workspace was not emptied as the account');
+    assert.deepStrictEqual(replaced, [[workspace, []]]);
 });
 
 test('an account listed for sites too is never probed', async () => {
