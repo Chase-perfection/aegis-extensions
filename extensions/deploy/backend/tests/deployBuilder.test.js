@@ -434,3 +434,29 @@ test('a build whose command needs a runtime the host lacks stops with runtime_mi
         process.env.Path = inherited;
     }
 });
+
+test('scopeWorkspace keeps its workspace ACL, then lets the account cross the parents of that workspace', async () => {
+    const { scopeWorkspace } = require('../build/builder');
+    const calls = [];
+    await scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
+        platform: 'win32',
+        run: (args) => { calls.push(['icacls', args]); },
+        traverse: async (targets, account) => { calls.push(['traverse', targets, account]); }
+    });
+    assert.deepStrictEqual(calls, [
+        ['icacls', ['Z:\\aegis-test\\deploy-build\\acct-a', '/inheritance:r',
+            '/grant:r', 'acct-a:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q']],
+        ['traverse', ['Z:\\aegis-test\\deploy-build\\acct-a'], 'acct-a']
+    ]);
+});
+
+test('a parent the account cannot be let through is a slot fault, like a workspace it cannot be given', async () => {
+    const { scopeWorkspace } = require('../build/builder');
+    await assert.rejects(
+        scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
+            platform: 'win32',
+            run: () => {},
+            traverse: async () => { throw Object.assign(new Error('Access is denied.'), { code: 'traverse_acl_failed' }); }
+        }),
+        (e) => e.code === 'sandbox_unavailable' && e.sandboxStart === true && /Access is denied/.test(e.message));
+});

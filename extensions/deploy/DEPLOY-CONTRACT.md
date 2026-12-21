@@ -1626,6 +1626,18 @@ Aegis grants these rights itself, with `icacls`, before every start. None of
 them is for an operator to set by hand, and a folder replaced by a publish gets
 its grant back on the next start.
 
+On each folder above these, up to the data root, the account gets one more
+entry: traverse, read attributes and synchronize (`(X,RA,S)`), on that folder
+only, never inherited, by SID. It lets the account reach its own folders and
+resolve their paths, which Node does by reading the attributes of every parent,
+and it lists none of them. A build account gets the same on the folders above
+its workspace. Deploy asks for the entry on every start and every build and
+writes it once per folder and account while the service runs; a service restart
+writes it again, which is what repairs it after an update of Aegis rewrites the
+data root's ACL. `AEGIS_RUNTIME_ACCOUNTS`
+takes bare local account names (`aegis-run-01`, not `HOST\aegis-run-01`): the SID
+is looked up in the local account database only.
+
 So an application must:
 
 - listen on `PORT` and `HOST` (`127.0.0.1`); the proxy is the only way in;
@@ -1681,6 +1693,7 @@ Tests, run with `node --test` from the repository root:
 |---|---|
 | `backend/tests/keepRunning.test.js` | A site that failed at boot, or stopped, comes back; the wait grows and starts over; static, unpublished and held projects are left alone; a stop reaches a start in progress; two starts take turns |
 | `backend/tests/deployRuntime.test.js` | Two projects starting together never share an account; no synchronous `icacls /T` on a site tree, which froze Aegis at boot |
+| `backend/tests/ancestorAcl.test.js` | On NTFS, a parent with the traverse entry lets Node, npm and Python reach the folder below and still refuses a listing, and a parent without it stops Node; one entry per parent, by SID, never inherited; one icacls at a time |
 | `frontend/tests/deploy-card-layout.test.js` | A site whose process is down never reads as live |
 
 ### Native Python pattern

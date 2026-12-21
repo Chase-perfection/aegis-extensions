@@ -38,7 +38,7 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, 
     try {
         const workspace = path.join(workspaceRoot, account);
         fs.mkdirSync(workspace, { recursive: true });
-        if (scopeWorkspace) scopeWorkspace(workspace, account);
+        if (scopeWorkspace) await scopeWorkspace(workspace, account);
         await runLauncher({ workspace, account, installCmd: '', buildCmd: 'exit 0', timeoutMs: PROBE_TIMEOUT_MS });
         pool.restore(account);
         return { account, ok: true };
