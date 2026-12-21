@@ -2,6 +2,39 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
+## Unreleased
+
+- Security: a site's log is `sites\<id>\run-logs\<port>.log`, in a folder only
+  SYSTEM and Administrators open. It was `run-home\<port>\server.log`, in the
+  profile the site account writes, where a link could send the service's
+  writes anywhere. The old file is no longer written. The logs of ports no
+  version runs on any more are removed at the next start.
+- Security: a build writes its two logs in `deploy-build\<account>.logs`, a
+  folder only SYSTEM and Administrators open. Each build gets its own pair,
+  removed when the build ends. They are no longer in the workspace, so a site
+  served from `.` no longer publishes them.
+- Security: a build account gets Modify on its workspace and its profile, no
+  longer full control, and OWNER RIGHTS is limited to Modify. A build can no
+  longer open its folders, or a file it made, to another account. A build tool
+  that changes the access list of its own files now fails. The first build
+  after the update empties the account's profile once, package caches
+  included, and its console says so. Running `Create-BuildAccounts.ps1` again
+  is not required.
+- Security: an account listed in both `AEGIS_RUNTIME_ACCOUNTS` and
+  `AEGIS_BUILD_ACCOUNTS` is never lent to a build. The sandbox health shows it
+  as an error until the two lists have no account in common.
+- Removing a project moves its folder aside at once, as
+  `sites\.deleted-<hex>`, then empties it in the background: what a site
+  account wrote is removed as that account, the rest by the service. A removal
+  the service did not finish is taken up again by its next sweep.
+- When a file of the project is in use, the removal is refused with
+  `409 project_busy` and the project stays listed. The page says a file is in
+  use: try again in a moment. A site whose process is still stopping often
+  gives this once.
+- A folder granted to an account Deploy does not know is not removed. It is
+  kept as `sites\.residue-<hex>`, and the service log names it. It stays
+  until an administrator removes it by hand, with the Aegis service stopped.
+
 ## 0.2.27
 
 0.2.26 was tagged but never built: its release build stopped on the test below.

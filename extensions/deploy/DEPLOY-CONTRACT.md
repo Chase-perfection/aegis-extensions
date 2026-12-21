@@ -312,6 +312,7 @@ no index in any folder.
 | `migrations_unsupported` | The branch carries Postgres migrations and this Aegis cannot reach a Postgres database | Update Aegis on this host, or take the migrations out of the branch |
 | `github_auth_failed` | GitHub refused the App credentials | Reconnect the App, or check it is still installed on the repository |
 | `busy` | A deployment of this project is already running | Wait for it, or cancel it from its console |
+| `project_busy` | Removing the project: a file of it is in use, so its folder cannot be moved aside. The project is kept | Try again in a moment |
 | `github_unreachable` | Aegis could not reach github.com | Check outbound HTTPS from the host |
 | `branch_gone` | The branch or repository disappeared | Recreate it or point the project elsewhere |
 | `bad_deploy_manifest` | The `aegis.deploy.json` in that branch will not parse | Fix the JSON, or remove the file |
@@ -611,10 +612,28 @@ same constraint that makes the site server `node:http` rather than express.
 A deployment the backend process died during leaves no stored record. The
 project record still says it never succeeded, which is the part that mattered.
 
-Install and build write to `install.log` and `build.log` inside the sandbox
-workspace rather than to stdout, so `build/builder.js` tails those two files
-while the sandbox runs. Which file exists is also how the two stages are told
-apart.
+Install and build write to two log files rather than to stdout, so
+`build/builder.js` tails them while the sandbox runs. Which file exists is also
+how the two stages are told apart. They live in
+`deploy-build\<account>.logs\`, beside the workspace and not in it: a folder
+only SYSTEM and Administrators open, so the build account cannot plant a link
+there, and a site served from `.` never publishes them. Each build gets a pair
+of fresh names, whatever an earlier build left there is removed first, and the
+pair is removed when the build ends.
+
+A build account gets Modify on its workspace and its profile, with OWNER
+RIGHTS limited to Modify, and SYSTEM and Administrators full control. Nothing
+else, nothing inherited. With full control the account could add an entry of
+its own that the next build, maybe of another tenant, inherits. A build tool
+that changes the access list of its own files fails. When the list on a folder
+is not that one, the folder is emptied before the list is set again, package
+caches included: the first build after an update does this once, and its
+console says so.
+
+An account listed in both `AEGIS_RUNTIME_ACCOUNTS` and `AEGIS_BUILD_ACCOUNTS`
+is never lent to a build: a build empties its account's folders once no
+process of that account runs, and a site is a process that does not stop. The
+sandbox health shows that account as an error until the lists are disjoint.
 
 Cancelling aborts the child process through an `AbortSignal`. The Job Object the
 sandbox script creates is set to `KILL_ON_JOB_CLOSE`, so the install or build
@@ -685,8 +704,15 @@ same deletion. It asks first, and the question names what goes, because Remove
 on its own does not say it: the files on this server, the port, and every
 session open on the site.
 
-`DELETE /api/deploy/projects/:id` stops the listener, deletes the record, then
-deletes the whole project folder, `current/` and every kept release with it. It also
+`DELETE /api/deploy/projects/:id` stops the listener, moves the whole project
+folder aside in one rename, as `sites\.deleted-<hex>`, then deletes the
+record. The answer does not wait for the files: they are removed in the
+background once the project's processes have exited. `data/` and each
+`run-home\<port>\` are removed as the site account that wrote them, never
+walked by the service, since another project may run as that account by now.
+The rest only the service wrote, and it goes as SYSTEM. A removal the service
+did not finish, a restart in the middle say, is taken up by the next sweep.
+It also
 drops the tenant's cached auth rule for the site, its cached serving config and
 fallback switch, every session anyone holds on it, its build consoles, and the
 per-address login lockouts recorded against its tenant and id. That
@@ -695,7 +721,8 @@ of the same name, and an inherited lockout would refuse a visitor who never
 typed a password there. The per-account counts stay: they are kept per tenant,
 and AD keeps counting those bad passwords whatever happens to the site.
 
-Nothing is kept. There is no bin to restore from, and no soft delete: the
+Nothing is kept for a restore. A residue, below, waits for an administrator
+and is never served again. There is no bin to restore from, and no soft delete: the
 project is a clone of a repository that still exists on GitHub plus a port
 number, so recreating one is a click. The repository is never touched.
 
@@ -703,6 +730,22 @@ A project with a deployment in flight refuses with `busy` rather than being
 deleted underneath it, because a deployment ends by renaming folders onto
 `current/` and deleting them mid-rename is how a site ends up half published.
 Stop the deployment from its console first.
+
+A project with a file still in use, a request being served or a process not
+gone yet, cannot be moved aside. The route answers `409 project_busy` and keeps
+the project whole and listed; the service log names the file error. Its
+listener opens again at once, and a process it had is started again by the
+keep-running pass described under "When the process stops later". The page
+says a file of that project is in use: try again in a moment. A site whose
+process is still stopping often gives this once, and the second try goes
+through.
+
+A folder granted to an account Deploy does not know cannot be removed as that
+account, and the service will not walk it. The whole parked folder is renamed
+`sites\.residue-<hex>`, and a line of the service log names it and why. It
+stays until an administrator removes it by hand, with the Aegis service
+stopped. Deploy never reads a `.deleted-*` or `.residue-*` folder as a
+project.
 
 ## Releases and rollback
 
@@ -1618,7 +1661,8 @@ Under the tenant's deploy folder, one folder per project:
 |---|---|---|
 | `current/` | The published version: the repository after install and build. For a process, a junction onto `releases/<sha>`, the start command's working directory | Read and execute, never write: a process that can rewrite what it serves can serve something nobody deployed |
 | `data/` | `AEGIS_DATA_DIR`. Kept across deployments, rollbacks and promotes. `dbFile` lives here | Modify |
-| `run-home/<port>/` | The process's own profile: `TEMP`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, and `server.log`. One per internal port, because the outgoing and incoming versions of a push run side by side | Modify |
+| `run-home/<port>/` | The process's own profile: `TEMP`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`. One per internal port, because the outgoing and incoming versions of a push run side by side. Aegis makes `Temp` and `AppData` in a new home before the account has a right on it; when they are missing, the start command makes them again, as the account | Modify |
+| `run-logs/<port>.log` | The application's output, one file per internal port. The logs of ports no version runs on any more are removed at the next start | Nothing |
 | `releases/<sha>/` | The versions kept for a rollback. For a project served by a process, also the folder its process runs in | Read and execute on the one it runs from |
 | `staging/`, `build-output/` | Aegis's own working folders | Nothing |
 
@@ -1655,8 +1699,11 @@ The application reads `PORT` and `HOST` from its environment, plus `NODE_ENV`,
 `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` are set unless the project
 sets them: Python buffers output written to a file, so a traceback on boot used
 to arrive after the health check had given up. The output is written to
-`run-home/<port>/server.log` and copied to the deployment console as it
-arrives, which is where a crash on boot explains itself.
+`run-logs/<port>.log` and copied to the deployment console as it
+arrives, which is where a crash on boot explains itself. The service opens
+that file itself, in a folder the account cannot write: in the profile, where
+it used to be, a link the application placed could send the service's writes
+anywhere.
 
 ### When the process does not start
 
@@ -1682,7 +1729,7 @@ Ten minutes up starts that count again. It leaves a project alone while a
 deployment or a storage switch holds it.
 
 The card reads "Restarting", then "Error" after three tries. The reason is in
-the application's own log, `sites/<id>/run-home/<port>/server.log`.
+the application's own log, `sites/<id>/run-logs/<port>.log`.
 
 At each start Aegis also checks the build accounts, which Windows logs as
 "explicit credentials used" (4648). From Aegis 1.0.18 Guardian ignores that
