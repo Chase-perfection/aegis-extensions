@@ -4,6 +4,10 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- `GET /api/deploy/status` is for administrators: it names the server's network
+  interfaces and the state of its build accounts. A member gets `403 forbidden`,
+  and the page then shows them the projects without the setup steps or the
+  reachability block.
 - A member gets the same answer from every admin route, whatever the id: the
   role is checked before the preview guard, so a member can no longer tell a
   hidden preview from a visible one or from no project.
