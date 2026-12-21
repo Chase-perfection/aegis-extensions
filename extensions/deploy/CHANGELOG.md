@@ -17,9 +17,18 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   longer full control, and OWNER RIGHTS is limited to Modify. A build can no
   longer open its folders, or a file it made, to another account. A build tool
   that changes the access list of its own files now fails. The first build
-  after the update empties the account's profile once, package caches
-  included, and its console says so. Running `Create-BuildAccounts.ps1` again
-  is not required.
+  after the update empties the account's package caches once, and its
+  console says so. Running `Create-BuildAccounts.ps1` again is not required.
+- Security: a build account empties its workspace and its profile itself, at
+  the start of each build. The service no longer lists, moves or deletes
+  anything in them, so a link a build leaves there, or in their place, reaches
+  nothing.
+- The npm and pip caches of a build account move to
+  `deploy-build\<account>.cache`, beside its profile, through
+  `npm_config_cache` and `PIP_CACHE_DIR`. A project that sets either keeps its
+  own. The first build after the update starts with empty caches.
+- Folders named `deploy-build\.discard-*`, left by earlier versions, are no
+  longer removed. Delete them by hand, with the Aegis service stopped.
 - Security: an account listed in both `AEGIS_RUNTIME_ACCOUNTS` and
   `AEGIS_BUILD_ACCOUNTS` is never lent to a build. The sandbox health shows it
   as an error until the two lists have no account in common.

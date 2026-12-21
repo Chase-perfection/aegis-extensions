@@ -621,14 +621,15 @@ there, and a site served from `.` never publishes them. Each build gets a pair
 of fresh names, whatever an earlier build left there is removed first, and the
 pair is removed when the build ends.
 
-A build account gets Modify on its workspace and its profile, with OWNER
-RIGHTS limited to Modify, and SYSTEM and Administrators full control. Nothing
+A build account gets Modify on its workspace, its profile and its package
+caches (`<account>.cache`), with OWNER RIGHTS limited to Modify, and SYSTEM and Administrators full control. Nothing
 else, nothing inherited. With full control the account could add an entry of
 its own that the next build, maybe of another tenant, inherits. A build tool
-that changes the access list of its own files fails. When the list on a folder
-is not that one, the folder is emptied before the list is set again, package
-caches included: the first build after an update does this once, and its
-console says so.
+that changes the access list of its own files fails. The account empties its
+workspace and its profile itself at the start of each build, one logon for
+both; the service never walks them. When the list on the caches is not that
+one, the account empties them before the list is set again: the first build
+after an update does this once, and its console says so.
 
 An account listed in both `AEGIS_RUNTIME_ACCOUNTS` and `AEGIS_BUILD_ACCOUNTS`
 is never lent to a build: a build empties its account's folders once no
