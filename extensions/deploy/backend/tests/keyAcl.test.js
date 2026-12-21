@@ -283,18 +283,25 @@ test('protect refuses to look tools up on PATH when SystemRoot is unset', () => 
 
 const MACHINE = 'S-1-5-21-111-222-333';
 const WELL_KNOWN = { 'S-1-5-18': 'SY', 'S-1-5-32-544': 'BA', 'S-1-5-32-545': 'BU' };
+// How `/save` writes the rights icacls grants, as read on a real host.
+const MASKS = { F: 'FA', '(R)': 'FR', '(RA,S)': '0x100080' };
+// A file made where nothing is inherited, by an elevated administrator.
+const CREATOR_DEFAULT = [{ type: 'A', sid: 'S-1-5-18' }, { type: 'A', sid: 'S-1-5-32-544' }];
 
 /**
  * A small icacls: one explicit DACL per path, `/grant:r`, `/remove:g`,
  * `/remove:d` and `/save`, which writes each SID the way the host does.
  * `dacls` seeds the entries a path holds before Aegis touches it; `stuck`
  * lists SIDs whose removal icacls reports done but does not do; `onNew` is
- * what a path seen for the first time starts with (the probe file).
+ * what a path seen for the first time starts with (the probe file), as
+ * explicit entries: a file made where nothing is inherited gets the default
+ * DACL of its creator's token, which for an elevated administrator holds
+ * SYSTEM and Administrators with full control.
  */
-function hostRun({ sid, machine = MACHINE, dacls = {}, stuck = [], onNew = [] }) {
+function hostRun({ sid, machine = MACHINE, dacls = {}, stuck = [], onNew = [], spellAs = {} }) {
     const acl = new Map(Object.entries(dacls).map(([p, e]) => [p, e.map((x) => ({ ...x }))]));
     const calls = [];
-    const spell = (s) => WELL_KNOWN[s]
+    const spell = (s) => spellAs[s] || WELL_KNOWN[s]
         || (s === `${machine}-500` ? 'LA' : s === `${machine}-501` ? 'LG' : s);
     const of = (p) => {
         if (!acl.has(p)) acl.set(p, onNew.map((x) => ({ ...x })));
@@ -305,11 +312,12 @@ function hostRun({ sid, machine = MACHINE, dacls = {}, stuck = [], onNew = [] })
         if (cmd === 'whoami') return `"host\\svc","${sid}"\r\n`;
         const [target, op, ...rest] = args;
         const entries = of(target);
-        if (op === '/inheritance:r') {
-            for (const g of rest.slice(1)) {
-                const [, who, flags] = /^\*([^:]+):((?:\([A-Z]+\))*)F$/.exec(g);
+        if (op === '/inheritance:r' || op === '/grant:r') {
+            // `/grant:r` replaces the explicit allow entries of the SID it names.
+            for (const g of args.slice(args.indexOf('/grant:r') + 1).filter((a) => !a.startsWith('/'))) {
+                const [, who, flags, perm] = /^\*([^:]+):((?:\((?:OI|CI)\))*)(F|\([A-Z,]+\))$/.exec(g);
                 const keep = acl.get(target).filter((e) => e.type !== 'A' || e.sid !== who);
-                keep.push({ type: 'A', sid: who, flags: flags ? 'OICI' : '' });
+                keep.push({ type: 'A', sid: who, flags: flags ? 'OICI' : '', mask: MASKS[perm] });
                 acl.set(target, keep);
             }
         } else if (op === '/remove:g' || op === '/remove:d') {
@@ -317,7 +325,7 @@ function hostRun({ sid, machine = MACHINE, dacls = {}, stuck = [], onNew = [] })
             const gone = rest.map((s) => s.slice(1)).filter((s) => !stuck.includes(s));
             acl.set(target, entries.filter((e) => e.type !== type || !gone.includes(e.sid)));
         } else if (op === '/save') {
-            const sddl = `D:PAI${of(target).map((e) => `(${e.type};${e.flags || ''};FA;;;${spell(e.sid)})`).join('')}`;
+            const sddl = `D:PAI${of(target).map((e) => `(${e.type};${e.flags || ''};${e.mask || 'FA'};;;${spell(e.sid)})`).join('')}`;
             fs.writeFileSync(rest[0], Buffer.from(`\uFEFF${path.basename(target)}\r\n${sddl}\r\n`, 'utf16le'));
         }
         return '';
@@ -379,10 +387,69 @@ test('as the built-in Administrator, a deny entry for the service account itself
         (e) => e.code === 'key_acl_failed');
 });
 
-test('a probe that reads back more than the one grant it made is not believed', () => {
-    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] }, onNew: [{ type: 'A', sid: `${MACHINE}-501` }] });
+test('the probe finds the service account beside the default entries of a new file (SYSTEM, Administrators)', () => {
+    const { run, acl } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] }, onNew: CREATOR_DEFAULT });
+    keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' });
+    assert.deepStrictEqual(acl.get('C:\\x\\machine.key').map((e) => e.sid), ['S-1-5-18', LOCAL_ADMIN]);
+});
+
+test('the store folder is restricted when new files carry the creator default DACL', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\deploy': [] }, onNew: CREATOR_DEFAULT });
+    keyAcl.protectDir('C:\\x\\deploy', { run, platform: 'win32', admins: true });
+});
+
+test('the probe gives the service account its full control back before deleting the file', () => {
+    const { run, calls } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] }, onNew: CREATOR_DEFAULT });
+    keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' });
+    const probe = calls.filter((c) => c[0] === 'icacls' && /[\\/]probe$/.test(c[1][0]) && c[1].includes('/grant:r'));
+    assert.deepStrictEqual(probe.map((c) => c[1].slice(1)), [
+        ['/inheritance:r', '/grant:r', `*${LOCAL_ADMIN}:(RA,S)`, '/L'],
+        ['/grant:r', `*${LOCAL_ADMIN}:F`, '/L'],
+    ]);
+});
+
+test('a probe that reads back a group alias (DU) for the service is refused', () => {
+    const svc = `${MACHINE}-1001`;
+    const { run } = hostRun({ sid: svc, spellAs: { [svc]: 'DU' } });
     assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
-        (e) => e.code === 'key_acl_failed');
+        (e) => e.code === 'key_acl_failed' && /as DU/.test(e.message));
+});
+
+test('a probe that reads back LA for a service whose RID is not 500 is refused', () => {
+    const svc = `${MACHINE}-1001`;
+    const { run } = hostRun({ sid: svc, spellAs: { [svc]: 'LA' } });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed' && /as LA/.test(e.message));
+});
+
+test('no probe folder is left beside the key, whether the probe is believed or refused', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-probe-left-'));
+    try {
+        const key = path.join(parent, 'machine.key');
+        const ok = hostRun({ sid: LOCAL_ADMIN, dacls: { [key]: [] }, onNew: CREATOR_DEFAULT });
+        keyAcl.protect(key, { run: ok.run, platform: 'win32' });
+        assert.deepStrictEqual(fs.readdirSync(parent), []);
+        const refused = hostRun({ sid: LOCAL_ADMIN, dacls: { [key]: [] },
+            onNew: [...CREATOR_DEFAULT, { type: 'A', sid: `${MACHINE}-501`, mask: '0x100080' }] });
+        assert.throws(() => keyAcl.protect(key, { run: refused.run, platform: 'win32' }), (e) => e.code === 'key_acl_failed');
+        assert.deepStrictEqual(fs.readdirSync(parent), []);
+    } finally {
+        fs.rmSync(parent, { recursive: true, force: true });
+    }
+});
+
+test('a probe where another entry carries the same mark is not believed', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] },
+        onNew: [...CREATOR_DEFAULT, { type: 'A', sid: `${MACHINE}-501`, mask: '0x100080' }] });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed' && /cannot tell/.test(e.message));
+});
+
+test('a probe where the mark is a deny entry is not believed', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] },
+        onNew: [{ type: 'D', sid: `${MACHINE}-501`, mask: '0x100080' }] });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed' && /cannot tell/.test(e.message));
 });
 
 test('a service account written as a full SID never triggers the probe', () => {
