@@ -487,11 +487,11 @@ function stop(slug, projectId) {
 
 /**
  * Settles once every process `stop` killed for the project has exited:
- * `{ timedOut: false }`, or `{ timedOut: true }` after `ms`. A kill is a
+ * `{ timedOut: false }`, or `{ timedOut: true }` after `ms` (thirty seconds). A kill is a
  * request; a deleted project's folder is moved and its account's files are
  * removed only once nothing of it runs any more.
  */
-function waitStopped(slug, projectId, ms = 10000) {
+function waitStopped(slug, projectId, ms = 30000) {
     const k = key(slug, projectId);
     const alive = (stopping.get(k) || []).filter((c) => !exited(c));
     if (!alive.length) {

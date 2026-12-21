@@ -21,7 +21,8 @@ function createPool(slots, { shared = [] } = {}) {
      * process left, and a site running as the same account is a process that
      * never goes. No check brings them back; the lists have to change.
      */
-    const excluded = new Set(shared.filter((a) => slots.includes(a)));
+    const sharedNames = new Set(shared.map(sameAccount));
+    const excluded = new Set(slots.filter((a) => sharedNames.has(sameAccount(a))));
     const free = slots.filter((a) => !excluded.has(a));
     const waiters = [];
     /** account -> { reason, at }: slots Windows refused to start a process as. */
@@ -110,6 +111,14 @@ function createPool(slots, { shared = [] } = {}) {
 
 const SHARED_REASON = 'listed as both a site account and a build account: its builds are refused';
 
+/**
+ * One Windows account however it is written: without case, and without a
+ * `.\` or `<host>\` in front, both of which name the local account.
+ */
+function sameAccount(name) {
+    return String(name).trim().replace(/^[^\\]*\\/, '').toLowerCase();
+}
+
 function names(value) {
     return String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -121,7 +130,8 @@ const DEFAULT_SLOTS = names(process.env.AEGIS_BUILD_ACCOUNTS || 'aegis-build-01,
  * Read here and not from runtime.js, which requires far more than a list: the
  * same variable, split the same way (runtime.accounts).
  */
-const SHARED = names(process.env.AEGIS_RUNTIME_ACCOUNTS).filter((a) => DEFAULT_SLOTS.includes(a));
+const RUNTIME = new Set(names(process.env.AEGIS_RUNTIME_ACCOUNTS).map(sameAccount));
+const SHARED = DEFAULT_SLOTS.filter((a) => RUNTIME.has(sameAccount(a)));
 for (const account of SHARED) console.warn(`[Deploy] build account ${account} is ${SHARED_REASON}`);
 
 const defaultPool = createPool(DEFAULT_SLOTS, { shared: SHARED });

@@ -98,7 +98,8 @@ function remove({ slug, tenantPaths, projectId }) {
     let removed;
     try {
         // The purge waits for the processes just killed to exit.
-        removed = projectStore.deleteProject(tenantPaths, projectId, { stopped: runtime.waitStopped(slug, projectId) });
+        removed = projectStore.deleteProject(tenantPaths, projectId,
+            { stopped: runtime.waitStopped(slug, projectId), waitAgain: () => runtime.waitStopped(slug, projectId) });
     } catch (e) {
         // A file in use: the project is kept whole, so is its listener. Its
         // process, if it had one, is started again by keepRunning.

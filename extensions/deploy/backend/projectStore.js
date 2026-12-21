@@ -214,7 +214,7 @@ const hex = () => crypto.randomBytes(16).toString('hex');
  * What was parked is removed off the request, by `purge` (`purgeParked`),
  * after `stopped` settles: the promise of the project's processes exiting.
  */
-function deleteProject(tenantPaths, id, { purge = purgeParked, stopped } = {}) {
+function deleteProject(tenantPaths, id, { purge = purgeParked, stopped, waitAgain } = {}) {
     const projects = readAll(tenantPaths);
     const project = projects.find((p) => p.id === id);
     if (!project) return null;
@@ -237,7 +237,7 @@ function deleteProject(tenantPaths, id, { purge = purgeParked, stopped } = {}) {
         // purgeParked yields before its first file call: the request is not held.
         const warn = (e) => console.warn(`[Deploy] ${parked}: purge failed, taken up again later: ${e.message}`);
         try {
-            Promise.resolve(purge(parked, { stopped })).catch(warn);
+            Promise.resolve(purge(parked, { stopped, waitAgain })).catch(warn);
         } catch (e) {
             warn(e);
         }
@@ -245,12 +245,21 @@ function deleteProject(tenantPaths, id, { purge = purgeParked, stopped } = {}) {
     return project;
 }
 
+/**
+ * Parked folders whose processes outlived the wait, with the wait to run
+ * again before a sweep purges them. In memory: after a restart of the
+ * backend the first sweep purges without a wait, and what a process still
+ * holds open then ends as a residue.
+ */
+const stillRunning = new Map();
+
 /** Purges in progress, so a sweep does not start a second one on the same folder. */
 const purging = new Set();
 
 /**
- * Removes a parked project folder. Resolves `{ removed: true }`, or
- * `{ residue }` with the folder it was renamed to.
+ * Removes a parked project folder. Resolves `{ removed: true }`, `{ residue }`
+ * with the folder it was renamed to at the first failure, or `{ busy: true }`
+ * when the project's processes outlived the wait (left parked, untouched).
  *
  * Nothing is touched before `stopped` settles. Then the folders a site
  * account wrote, `data` and each `run-home\<port>`, are removed as each
@@ -267,6 +276,7 @@ const purging = new Set();
 async function purgeParked(parked, deps = {}) {
     const {
         stopped,
+        waitAgain,
         accounts = () => require('./runtime').accounts(),
         sidOf = (a) => require('./ancestorAcl').accountSid(a),
         runAs = (o) => require('./build/launcher').runAsAccount(o),
@@ -278,7 +288,15 @@ async function purgeParked(parked, deps = {}) {
     try {
         // Always awaited, even when there is nothing to wait for: the caller
         // is a request, and what follows reads the disk.
-        await stopped;
+        const stop = await stopped;
+        // Still running after the wait: nothing is touched while a writer
+        // lives. The next sweep waits again (`waitAgain`) before it purges.
+        if (stop && stop.timedOut) {
+            if (waitAgain) stillRunning.set(parked, waitAgain);
+            console.warn(`[Deploy] ${parked}: project_busy, its processes have not exited; purged by a later sweep`);
+            return { busy: true };
+        }
+        stillRunning.delete(parked);
         const guard = require('./build/symlinkGuard');
         if (platform === 'win32') {
             const written = [];
@@ -305,7 +323,13 @@ async function purgeParked(parked, deps = {}) {
                 const logDir = guard.makeSystemDir(path.join(parked, 'purge-logs'), { platform, acl });
                 for (const { dir, accounts: who } of plan) {
                     for (const account of who) {
-                        if (fs.existsSync(dir)) await runAs({ account, target: dir, logDir });
+                        // Its exit says little (`rd` exits 0 on some refusals):
+                        // whether the folder is gone is read just below.
+                        try {
+                            if (fs.existsSync(dir)) await runAs({ account, target: dir, logDir });
+                        } catch (e) {
+                            console.warn(`[Deploy] ${dir}: removal as ${account} failed: ${String(e.output || e.message).split(/\r?\n/)[0]}`);
+                        }
                     }
                 }
             }
@@ -321,6 +345,11 @@ async function purgeParked(parked, deps = {}) {
         const { left } = await guard.removeTree(parked, { why: 'system-only' });
         if (left && left.length) return leaveResidue(parked, `${left.length} entries could not be removed`);
         return { removed: true };
+    } catch (e) {
+        // One try. A SID that cannot be looked up, a list that cannot be read,
+        // a tree that cannot be removed: left for an administrator, never a
+        // rejection the next sweep would replay, a logon each time.
+        return leaveResidue(parked, e.message);
     } finally {
         purging.delete(parked);
     }
@@ -340,7 +369,9 @@ async function resumePurges(tenantPaths, deps) {
     for (const name of names) {
         if (!name.startsWith(PARKED_PREFIX)) continue;
         try {
-            await purgeParked(path.join(sitesDir(tenantPaths), name), deps);
+            const parked = path.join(sitesDir(tenantPaths), name);
+            const again = stillRunning.get(parked);
+            await purgeParked(parked, again ? Object.assign({}, deps, { stopped: again(), waitAgain: again }) : deps);
         } catch (e) {
             console.warn(`[Deploy] ${name}: purge failed, taken up again later: ${e.message}`);
         }
