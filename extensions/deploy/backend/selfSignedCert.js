@@ -257,21 +257,33 @@ function caFiles(tenantPaths) {
 }
 
 const defaultProtect = (f) => require('./keyAcl').protect(f);
+const defaultProtectDir = (d) => require('./keyAcl').protectDir(d);
 
 /**
- * Writes `key` to `keyFile`, restricting the file while it is still empty:
- * no byte of the key is ever in a file with the folder's ACL, even for the
- * time `protectKey` takes. If the restriction or the write fails the file is
- * removed and the error thrown, so no key is ever left readable.
+ * Writes `key` to `keyFile` without the key file ever existing under the ACL
+ * of the folder it ends up in.
+ *
+ * Windows checks access when a handle is opened, not when it is used: a file
+ * that existed for a moment with a wider ACL could be held open by any account
+ * that ACL let in, and read through that handle once the key is written. So
+ * the file is born in a work folder beside the target, made for this write
+ * only and restricted (`protectDir`, inherited by what is created in it)
+ * while it is still empty. The key is written there, given its own explicit
+ * ACL (`protectKey`), and renamed to `keyFile` on the same volume, which
+ * keeps that ACL. The work folder is removed whatever happens, and when any
+ * step fails `keyFile` is left as it was.
  */
-function writeKey(keyFile, key, protectKey, flag = 'w') {
-    fs.writeFileSync(keyFile, '', { encoding: 'utf8', mode: 0o600, flag });
+function writeKey(keyFile, key, protectKey, protectDir) {
+    const work = path.join(path.dirname(keyFile), `.keywork-${crypto.randomBytes(6).toString('hex')}`);
+    fs.mkdirSync(work, { mode: 0o700 });
     try {
-        protectKey(keyFile);
-        fs.writeFileSync(keyFile, key, { encoding: 'utf8', flag: 'r+' });
-    } catch (e) {
-        try { fs.rmSync(keyFile, { force: true }); } catch (_) { /* best effort */ }
-        throw e;
+        protectDir(work);
+        const file = path.join(work, path.basename(keyFile));
+        fs.writeFileSync(file, key, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        protectKey(file);
+        fs.renameSync(file, keyFile);
+    } finally {
+        try { fs.rmSync(work, { recursive: true, force: true }); } catch (_) { /* best effort */ }
     }
 }
 
@@ -357,9 +369,9 @@ function readState(f) {
     }
 }
 
-function makePair(certFile, keyFile, protectKey, now) {
+function makePair(certFile, keyFile, protectKey, protectDir, now) {
     const ca = generateCa(new Date(now));
-    writeKey(keyFile, ca.key, protectKey);
+    writeKey(keyFile, ca.key, protectKey, protectDir);
     fs.writeFileSync(certFile, ca.cert, 'utf8');
     return Object.assign(ca, { x: new crypto.X509Certificate(ca.cert) });
 }
@@ -385,7 +397,7 @@ function makePair(certFile, keyFile, protectKey, now) {
  * the successor was made. Returns `{ created, prepared, switched, current,
  * next }`; with `'switch'` and no successor, `error: 'no_next'`.
  */
-function maintainCa(tenantPaths, { protectKey = defaultProtect, now = Date.now(), action = null, rotate = true, overlapSince = null } = {}) {
+function maintainCa(tenantPaths, { protectKey = defaultProtect, protectDir = defaultProtectDir, now = Date.now(), action = null, rotate = true, overlapSince = null } = {}) {
     const f = caFiles(tenantPaths);
     fs.mkdirSync(f.dir, { recursive: true });
     const state = readState(f);
@@ -411,14 +423,14 @@ function maintainCa(tenantPaths, { protectKey = defaultProtect, now = Date.now()
     if (!current) {
         if (next) promote();
         else {
-            current = makePair(f.certFile, f.keyFile, protectKey, now);
+            current = makePair(f.certFile, f.keyFile, protectKey, protectDir, now);
             result.created = true;
         }
     }
 
     const left = Date.parse(current.x.validTo) - now;
     if (!next && !result.switched && (action === 'prepare' || (rotate && left < CA_PREPARE_BEFORE_MS))) {
-        next = makePair(f.nextCert, f.nextKey, protectKey, now);
+        next = makePair(f.nextCert, f.nextKey, protectKey, protectDir, now);
         state.nextAt = now;
         result.prepared = true;
     }
@@ -453,8 +465,8 @@ function thumbprintOf(x) {
  * replaced when it is gone or expired; the scheduled rotation is
  * `certMaintenance`'s, which knows whether client machines have the successor.
  */
-function loadOrCreateCa(tenantPaths, { protectKey = defaultProtect, now = Date.now() } = {}) {
-    return maintainCa(tenantPaths, { protectKey, now, rotate: false }).current;
+function loadOrCreateCa(tenantPaths, { protectKey = defaultProtect, protectDir = defaultProtectDir, now = Date.now() } = {}) {
+    return maintainCa(tenantPaths, { protectKey, protectDir, now, rotate: false }).current;
 }
 
 /**
@@ -543,7 +555,7 @@ function needsRenewal(tenantPaths, certFile, caCert, now = Date.now()) {
  * it, is made again rather than refused: a site of another tenant that links to
  * it does not keep this one down. Anywhere else, it is refused as above.
  */
-function ensureFor(tenantPaths, project, { gated = false, want = false, extraNames = [], protectKey = defaultProtect, save } = {}) {
+function ensureFor(tenantPaths, project, { gated = false, want = false, extraNames = [], protectKey = defaultProtect, protectDir = defaultProtectDir, save } = {}) {
     const t = project.tls || {};
     if (t.enabled !== true && !gated && !want) return false;
     const named = !!(t.certFile && t.keyFile);
@@ -572,7 +584,7 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
         if (save) save(project);
         return true;
     }
-    const ca = loadOrCreateCa(tenantPaths, { protectKey });
+    const ca = loadOrCreateCa(tenantPaths, { protectKey, protectDir });
     if (named && !regenerate && !needsRenewal(tenantPaths, t.certFile, ca.cert)) {
         if (t.enabled === true) return false;
         project.tls = Object.assign({}, t, { enabled: true });
@@ -586,7 +598,7 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
     const keyFile = path.join(dir, `${project.id}.key`);
     replaceFiles([
         { target: certFile, write: (tmp) => fs.writeFileSync(tmp, cert, { encoding: 'utf8', flag: 'wx' }) },
-        { target: keyFile, write: (tmp) => writeKey(tmp, key, protectKey, 'wx') }
+        { target: keyFile, write: (tmp) => writeKey(tmp, key, protectKey, protectDir) }
     ]);
     project.tls = { enabled: true, certFile, keyFile, generated: true };
     if (save) save(project);

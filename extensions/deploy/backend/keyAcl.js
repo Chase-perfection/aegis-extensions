@@ -2,10 +2,12 @@
  * Explicit Windows ACL for the machine key.
  *
  * `machine.key` decrypts every secret the extension stores (directory bind
- * password, GitHub App key, project environment). The data root inherits the
- * ACL of its parent, which on a default install lets every local user read it.
- * This cuts inheritance and grants only SYSTEM and the account the service runs
- * as. Principals go by SID, never by name: the hosts are localised.
+ * password, GitHub App key, project environment), and the TLS keys are the
+ * identity of each site. Whatever ACL the folder holding a key carries, Aegis
+ * cuts inheritance on the key and grants only SYSTEM and the account the
+ * service runs as. A folder restricted with `protectDir` passes that ACL on to
+ * what is created in it, so a key written there never exists under a wider
+ * one. Principals go by SID, never by name: the hosts are localised.
  *
  * Administrators (S-1-5-32-544) are left out on purpose. An administrator can
  * take ownership anyway, and listing the group would widen who a backup agent
