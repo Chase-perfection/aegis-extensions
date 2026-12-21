@@ -48,11 +48,26 @@ function freePort() {
     });
 }
 
+/**
+ * The answers the server has not let go of yet. The client holds the whole
+ * body before the static path's read stream reaches the end of the file, so a
+ * tick run as soon as `get` resolves could read the day before the server is
+ * done with the request. `get` waits for the server side too.
+ */
+const answering = new Set();
+const observe = usageService.observe;
+usageService.observe = function (ctx, req, res, navigation) {
+    observe.call(this, ctx, req, res, navigation);
+    const done = new Promise((resolve) => { res.once('finish', resolve); res.once('close', resolve); });
+    answering.add(done);
+    done.then(() => answering.delete(done));
+};
+
 function get(port, headers, urlPath) {
     return new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path: urlPath || '/', headers, agent: false }, (res) => {
             res.resume();
-            res.on('end', () => resolve(res.statusCode));
+            res.on('end', () => Promise.all([...answering]).then(() => resolve(res.statusCode)));
         }).on('error', reject);
     });
 }
@@ -87,6 +102,34 @@ test('visits through handle() reach the day file on the tick; the probe is not a
     assert.equal(day.probes.ok, 2);
     assert.equal(usageService.healthFor('t1', 'alpha').ok, true);
     assert.equal(usageService.usageFor('t1', 'alpha').verdict, 'new');
+});
+
+test('a page the visitor received in full counts even when the connection closes before the server ends the answer', async (t) => {
+    const { tenantPaths, project } = await site('t10', 'kappa');
+    t.after(() => siteServer.stopSiteFor('t10', 'kappa'));
+    await usageService.tick(deps);
+    // What the static path does while its read stream waits for the end of
+    // the file: every byte announced is out, `end()` is not called yet, and a
+    // client that does not keep the connection hangs up. `/whole` ends.
+    const page = '<!doctype html><title>x</title>';
+    const closed = [];
+    const early = http.createServer((req, res) => {
+        usageService.observe({ slug: 't10', project }, req, res, true);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(page) });
+        if (req.url === '/whole') return res.end(page);
+        closed.push(new Promise((resolve) => res.once('close', resolve)));
+        res.write(page);
+    });
+    await new Promise((r) => early.listen(0, '127.0.0.1', r));
+    t.after(() => early.close());
+    await get(early.address().port, BROWSER, '/whole');
+    await get(early.address().port, BROWSER, '/cut');
+    await Promise.all(closed);
+    assert.equal(closed.length, 1);
+    await usageService.tick(deps);
+    const day = usageStore.readDay(tenantPaths, 'kappa', today(Date.now()));
+    // One person: the address is still known once the connection is gone.
+    assert.deepEqual([day.pageViews, day.visitors, day.visits, day.bounces], [2, 1, 1, 0]);
 });
 
 test('a preview gets no stats', async (t) => {
