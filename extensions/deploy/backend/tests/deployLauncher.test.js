@@ -151,7 +151,9 @@ const H = require('./helpers/reparse');
 test('emptyFolders empties folders as the account in one logon, with a fixed command and the paths out of the command line', async (t) => {
     const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-empty-logs-'));
     t.after(() => fs.rmSync(logDir, { recursive: true, force: true }));
-    const dirs = ['C:\\ProgramData\\Aegis\\deploy-build\\aegis-build-01', 'C:\\ProgramData\\Aegis\\deploy-build\\aegis-build-01.home'];
+    // Full paths of this host: the check runs wherever the tests do.
+    const buildRoot = path.join(os.tmpdir(), 'deploy-build');
+    const dirs = [path.join(buildRoot, 'aegis-build-01'), path.join(buildRoot, 'aegis-build-01.home')];
     const launched = [];
     await launcher.emptyFolders({ account: 'aegis-build-01', dirs, logDir }, {
         makeDir: () => { },

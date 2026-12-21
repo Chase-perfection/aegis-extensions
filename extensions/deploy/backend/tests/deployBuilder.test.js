@@ -21,11 +21,27 @@ const H = require('./helpers/reparse');
  * user, from a folder of its own and with the folders in its environment.
  * Each such call is pushed on `emptied`; any other launch goes to `next`.
  */
+/**
+ * Without cmd.exe, what the fixed command does: each folder named in the
+ * environment is kept and emptied, a link in it removed as a link; a folder
+ * that is not there is left alone.
+ */
+function emptyLikeRd(env) {
+    for (const [key, dir] of Object.entries(env)) {
+        if (!/^AEGIS_EMPTY_\d+$/.test(key) || !dir) continue;
+        let st;
+        try { st = fs.lstatSync(dir); } catch { continue; }
+        if (!st.isDirectory()) continue;
+        for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    }
+}
+
 function asTheAccount(next = async () => { }, emptied = []) {
     return async (o) => {
         const env = o.buildEnv || {};
         if (!Object.keys(env).some((k) => /^AEGIS_EMPTY_\d+$/.test(k))) return next(o);
         emptied.push(o);
+        if (process.platform !== 'win32') return emptyLikeRd(env);
         const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-account-cwd-'));
         try {
             H.cmd(o.buildCmd, { cwd, env: Object.assign({}, process.env, env) });
