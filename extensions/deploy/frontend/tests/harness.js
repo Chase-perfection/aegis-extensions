@@ -34,7 +34,27 @@
 const fs = require('fs');
 const path = require('path');
 
+const ID = 'deploy';
 const TREE = process.env.AEGIS_TREE ? path.resolve(process.env.AEGIS_TREE) : null;
+
+function realDir(p) {
+    try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+
+// The extension folder these tests belong to: `extensions/<id>`.
+const TESTED = realDir(path.join(__dirname, '..', '..'));
+
+function samePath(a, b) {
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+// What to do, in one line: a scratch data root that links to this tree, never
+// a change to the installed copy, which the dashboard on this machine serves.
+function linkHint() {
+    return `Set AEGIS_DATA_ROOT to a scratch data root whose extensions\\${ID} is a junction to this tree: `
+        + `mklink /J "<root>\\extensions\\${ID}" "${TESTED}". `
+        + 'Remove it afterwards with rmdir on the junction, never a recursive delete.';
+}
 
 function helper(tree, name) {
     return path.join(tree, 'frontend', 'tests', 'helpers', name);
@@ -79,14 +99,22 @@ function resolve() {
     // holds core's pages and not `deploy.html`, so every test in the file would
     // fail on a 404 rather than on what it set out to check. Checked here so that
     // reads as a precondition instead of as a bug.
-    const overlay = path.join(dataExtensions(), 'deploy', 'frontend');
+    const overlay = path.join(dataExtensions(), ID, 'frontend');
     if (!fs.existsSync(overlay)) {
-        return {
-            available: false,
-            why: `core's harness serves extensions from ${dataExtensions()}, so junction this `
-                + `repository's copy into it: mklink /J "${path.join(dataExtensions(), 'deploy')}" `
-                + '"<repo>\\extensions\\deploy"'
-        };
+        return { available: false, why: `core's harness serves extensions from ${dataExtensions()}, `
+            + `which holds no ${ID}. ${linkHint()}` };
+    }
+
+    // And it must be this tree's copy. With the default data root the overlay is
+    // whatever release is installed on the machine, so a run of 0.2.26's tests
+    // once checked a 0.2.14 page and reported 33 failures that were not there.
+    // The opposite case is worse: an old page that still passes reads as a green
+    // release of a page nobody looked at. Compared as real paths, not as release
+    // numbers: two trees can carry the same number.
+    const served = realDir(path.join(dataExtensions(), ID));
+    if (!samePath(served, TESTED)) {
+        throw new Error(`the ${ID} page served from ${served} is not the one under test (${TESTED}). `
+            + linkHint());
     }
 
     // Named rather than spread, so adding a fourth import from the harness is a

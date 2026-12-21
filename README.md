@@ -97,24 +97,38 @@ that serves them stays in the Aegis repository, where it is already maintained f
 fourteen other pages, and these files reach it through an environment variable:
 
 ```bash
-AEGIS_TREE=/path/to/aegis npm test
+AEGIS_TREE=/path/to/aegis AEGIS_DATA_ROOT=<scratch root> AEGIS_REQUIRE_PAGE_TESTS=1 npm test
 ```
 
-Unset, each file skips with the reason and the fix on one line rather than failing
-or passing quietly. Two more preconditions get their own line the same way: a path
-that is not an Aegis checkout, and a machine with no extension installed. That
-second one is the interesting one. The harness serves an extension's frontend from
-the data root, `C:\ProgramData\Aegis\extensions\<id>\frontend`, because nothing
-ships inside the Aegis tree any more. So the junction that gives you a dev loop is
-the same thing that lets these four tests find the page:
+The harness does not serve the page in this checkout. It serves the one under the
+data root, `<AEGIS_DATA_ROOT>\extensions\<id>\frontend`, and the data root defaults
+to `C:\ProgramData\Aegis`, where the installed release lives. Run against that, the
+tests check whatever version is installed: once, 0.2.26's tests met a 0.2.14 page
+and reported 33 failures that were not in the code. So point `AEGIS_DATA_ROOT` at a
+scratch folder whose `extensions\<id>` are junctions to this checkout. From `cmd`,
+no elevation needed:
 
 ```
-mklink /J C:\ProgramData\Aegis\extensions\deploy "<repo>\extensions\deploy"
+mkdir <scratch root>\extensions
+mklink /J <scratch root>\extensions\deploy            "<repo>\extensions\deploy"
+mklink /J <scratch root>\extensions\account-tiering   "<repo>\extensions\account-tiering"
+mklink /J <scratch root>\extensions\network-inventory "<repo>\extensions\network-inventory"
 ```
 
-That is the junction from **The dev loop** below, not a second one to set up. With
-it in place the suite reads 399 tests, 399 passing, nothing skipped. Without it,
-364 with 4 skipped, which is what CI sees.
+Remove it with `rmdir <scratch root>\extensions\<id>` for each junction, then
+`rmdir` the two empty folders. Never a recursive delete (`rm -rf`, `rmdir /S`):
+it walks through the junction and empties the checkout. On a machine whose
+dashboard runs an installed release, do not turn
+`C:\ProgramData\Aegis\extensions\<id>` into a junction for a test run either: the
+dashboard would serve this checkout's frontend over its installed backend. That
+junction belongs to the dev loop below, on a machine set up for it.
+
+Each harness checks the precondition and says the fix on one line. With
+`AEGIS_TREE` unset the files skip, which is what CI sees. A path that is not an
+Aegis checkout skips too. A data root with no copy of the extension skips, and
+fails under `AEGIS_REQUIRE_PAGE_TESTS=1`, which `scripts/local/release.mjs` sets.
+A data root whose copy is not this checkout (compared as real paths, not as
+release numbers) fails at once, release or not, before a browser starts.
 
 **These four never run in this repository's CI.** The runner has no Aegis checkout
 to point at, and the Aegis repository is private, so it cannot clone one without a

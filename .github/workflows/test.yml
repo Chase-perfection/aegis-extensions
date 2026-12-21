@@ -55,3 +55,18 @@ jobs:
           # measurement skipped on the one host meant to run it would read as
           # a green one (tests/helpers/realFs.js).
           AEGIS_REQUIRE_REAL_FS: '1'
+
+  release-gate:
+    # The release workflow (release.yml) runs this same suite on ubuntu before
+    # it uploads anything, so a test that fails only on Linux blocks a release.
+    # This job shows it on every push instead of on the day of a release. The
+    # Windows job above stays the one that says the code works where it runs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.1'
+      - name: Run every extension's suite
+        run: npm test

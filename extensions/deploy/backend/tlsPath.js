@@ -303,7 +303,9 @@ function checkOpen(fs, f, abs, real, fds, allowedReal) {
     // A hard link has no path of its own for realpath to follow: a second name
     // under this tenant for a file of another would pass every check above.
     // A second name for a file of the same tenant is refused too; copy it.
-    if (a.nlink > 1n) return { reason: 'outside' };
+    // Counted on a file only: a folder's link count grows with its subfolders
+    // on most file systems, and a folder is already refused as unreadable.
+    if (a.isFile() && a.nlink > 1n) return { reason: 'outside' };
 
     // The path, resolved again after the open, must still be inside and still
     // be the very file the descriptor holds. A junction swapped in between the

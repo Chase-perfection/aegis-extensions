@@ -168,8 +168,20 @@ publishes the draft.
 That gate has a hole worth knowing before you lean on it. The browser tier under
 `extensions/<id>/frontend/tests/` skips on the runner, which has no Aegis checkout,
 so a green release run says nothing about whether the extension's pages still
-render. Run those locally with `AEGIS_TREE` set before you tag. See
-[README.md](README.md), "The six that need Aegis on disk".
+render. Run those locally before you tag, against the checkout you are about to
+publish:
+
+```bash
+AEGIS_TREE=/path/to/aegis AEGIS_DATA_ROOT=<scratch root> AEGIS_REQUIRE_PAGE_TESTS=1 npm test
+```
+
+`<scratch root>\extensions\<id>` must be a junction to this checkout's
+`extensions\<id>`. Without `AEGIS_DATA_ROOT` the harness looks in
+`C:\ProgramData\Aegis`, finds the installed release instead of this one, and
+refuses to run. `scripts/local/release.mjs` passes its environment through to
+`npm test`, so set `AEGIS_DATA_ROOT` the same way for it. How to create the scratch
+root and how to remove it (`rmdir` on each junction, never a recursive delete) are
+in [README.md](README.md), "The six that need Aegis on disk".
 
 `workflow_dispatch` takes the same tag as an input, with a `step`:
 
