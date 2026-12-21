@@ -513,7 +513,7 @@ for (const [name, linkAt] of [['a release', 'release'], ['current', 'current']])
  * intercepted. Returns the module, the site's folders and every icacls call.
  * `fail(args)` true makes that call exit non-zero, as icacls does.
  */
-function recordedGrants(t, { fail = () => false } = {}) {
+function recordedGrants(t, { fail = () => false, onCall = () => { } } = {}) {
     const originalSpawn = childProcess.spawn;
     const originalExecFile = childProcess.execFile;
     const originalSecret = machineStore.getBuildAccountSecret;
@@ -521,9 +521,10 @@ function recordedGrants(t, { fail = () => false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-data-root-'));
     const rec = { calls: [], spawned: false };
 
-    childProcess.spawn = () => { rec.spawned = true; return new EventEmitter(); };
+    childProcess.spawn = (file, args) => { rec.spawned = true; rec.spawnArgs = args; return new EventEmitter(); };
     childProcess.execFile = (file, args, options, cb) => {
         if (/powershell\.exe$/i.test(file)) return setImmediate(() => cb(null, 'S-1-5-21-100-200-300-1001\r\n', ''));
+        onCall(args);
         rec.calls.push(args);
         const err = fail(args) ? Object.assign(new Error('icacls exited with 2'), { code: 2 }) : null;
         setImmediate(() => cb(err, '', ''));
@@ -601,4 +602,136 @@ test('no icacls call in the runtime walks a tree', () => {
     // or not, and writes the site's right on whatever it points to.
     const source = fs.readFileSync(path.join(__dirname, '..', 'runtime.js'), 'utf8');
     assert.doesNotMatch(source, /['"]\/T['"]/);
+});
+
+/*
+ * The run log, the profile folders and a stop that can be awaited.
+ *
+ * pwsh runs as SYSTEM, and the log it opens and the folders it made were in
+ * the site's home, which the site account writes: a link there sent SYSTEM's
+ * write anywhere. The log now goes to `run-logs`, a folder only SYSTEM opens;
+ * the profile folders of a new home are made before the account has any
+ * right on it.
+ */
+
+const H = require('./helpers/reparse');
+const { requireRealFs } = require('./helpers/realFs');
+
+test('the run log is in run-logs beside the home, by port, and never in the home', WINDOWS_ONLY, async (t) => {
+    const rec = recordedGrants(t);
+    await rec.runtime.spawnSandboxed({
+        dir: rec.release, account: 'run-a', startCmd: 'node server.js', port: 3206, env: {}, dataDir: rec.data, proxyKey: 'k'
+    });
+    assert.strictEqual(rec.spawned, true);
+    const args = rec.spawnArgs;
+    assert.strictEqual(args[args.indexOf('-LogFile') + 1], path.join(rec.site, 'run-logs', '3206.log'));
+    assert.ok(fs.statSync(path.join(rec.site, 'run-logs')).isDirectory());
+});
+
+test('a new home holds its profile folders before the account is granted anything on it', WINDOWS_ONLY, async (t) => {
+    const home = () => path.join(rec.site, 'run-home', '3207');
+    const seenAtFirstGrant = [];
+    const rec = recordedGrants(t, {
+        onCall: (args) => {
+            if (seenAtFirstGrant.length || !String(args[0]).toLowerCase().startsWith(home().toLowerCase())) return;
+            seenAtFirstGrant.push(['Temp', 'AppData', 'AppData\\Roaming', 'AppData\\Local'].filter((d) => fs.existsSync(path.join(home(), d))));
+        }
+    });
+    await rec.runtime.spawnSandboxed({
+        dir: rec.release, account: 'run-a', startCmd: 'node server.js', port: 3207, env: {}, dataDir: rec.data, proxyKey: 'k'
+    });
+    assert.deepStrictEqual(seenAtFirstGrant, [['Temp', 'AppData', 'AppData\\Roaming', 'AppData\\Local']]);
+});
+
+test('run-logs is a folder only SYSTEM opens, set again when an entry was added to it', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-run-logs-'));
+    t.after(() => H.removeNoFollow(site));
+    // A data root that hands Users modify: run-logs must not inherit it.
+    H.icacls([site, '/grant', '*S-1-5-32-545:(OI)(CI)M', '/Q']);
+    await runtime.prepareRunLog(site, 3210);
+    const logs = path.join(site, 'run-logs');
+    const line = () => H.daclLines(H.saveDacl(logs))[0];
+    assert.match(line(), /^D:P/);
+    assert.doesNotMatch(line(), /;BU\)|S-1-5-32-545/);
+    H.icacls([logs, '/grant', '*S-1-5-32-545:(OI)(CI)M', '/Q']);
+    await runtime.prepareRunLog(site, 3210);
+    assert.doesNotMatch(line(), /;BU\)|S-1-5-32-545/, 'an entry added to run-logs survived the next start');
+});
+
+test('the log of the port is removed before the start, a link without what it points to, and the logs of old ports go', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-run-logs-'));
+    t.after(() => H.removeNoFollow(site));
+    const logs = path.join(site, 'run-logs');
+    await runtime.prepareRunLog(site, 9);
+    const witness = path.join(site, 'witness.txt');
+    fs.writeFileSync(witness, 'other tenant');
+    // A hard link stands in for a file link (a symbolic one needs a privilege).
+    fs.linkSync(witness, path.join(logs, '9.log'));
+    fs.writeFileSync(path.join(logs, '7.log'), 'old port');
+    fs.writeFileSync(path.join(logs, '8.log'), 'the version still serving');
+    fs.writeFileSync(path.join(logs, 'notes.txt'), 'not a log');
+    assert.strictEqual(await runtime.prepareRunLog(site, 9, { keepPorts: [8] }), path.join(logs, '9.log'));
+    assert.deepStrictEqual(fs.readdirSync(logs).sort(), ['8.log', 'notes.txt']);
+    assert.strictEqual(fs.readFileSync(witness, 'utf8'), 'other tenant');
+});
+
+test('a restart tells the start which ports still serve, so their logs are kept', async () => {
+    const before = [process.env.AEGIS_DEPLOY_RUNTIME, process.env.AEGIS_RUNTIME_ACCOUNTS];
+    process.env.AEGIS_DEPLOY_RUNTIME = '1';
+    process.env.AEGIS_RUNTIME_ACCOUNTS = 'run-a';
+    const seen = [];
+    const inner = fakeSpawn();
+    const spawn = (opts) => { seen.push(opts.keepPorts); return inner(opts); };
+    try {
+        await runtime.restart({ slug: 'acme', project: { id: 'kp', port: 3085 }, dir: '.', startCmd: 'x', spawn, drainMs: 0 });
+        await runtime.restart({ slug: 'acme', project: { id: 'kp', port: 3085 }, dir: '.', startCmd: 'x', spawn, keep: true });
+        assert.deepStrictEqual(seen[0], []);
+        assert.deepStrictEqual(seen[1], [runtime.portFor(3085, 0)]);
+    } finally {
+        runtime.stop('acme', 'kp');
+        if (before[0] === undefined) delete process.env.AEGIS_DEPLOY_RUNTIME; else process.env.AEGIS_DEPLOY_RUNTIME = before[0];
+        if (before[1] === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS; else process.env.AEGIS_RUNTIME_ACCOUNTS = before[1];
+    }
+});
+
+/** A child whose `exit` comes `after` ms after `kill`. */
+function slowChild(after) {
+    const child = new EventEmitter();
+    child.pid = 1;
+    child.exitCode = null;
+    child.kill = () => { setTimeout(() => { child.exitCode = 0; child.emit('exit', 0, null); }, after); return true; };
+    return child;
+}
+
+test('a stopped site can be awaited: settled after its process exits, never before', async () => {
+    const child = slowChild(200);
+    runtime._running.set('acme/ws', { slot: 0, port: 47290, child, account: 'run-a', startedAt: Date.now(), proxyKey: 'k' });
+    let exited = false;
+    child.once('exit', () => { exited = true; });
+    runtime.stop('acme', 'ws');
+    const r = await runtime.waitStopped('acme', 'ws', 5000);
+    assert.strictEqual(exited, true, 'settled before the process exited');
+    assert.deepStrictEqual(r, { timedOut: false });
+});
+
+test('a site with no process is stopped at once, and a process that never exits is given up on', async () => {
+    const t0 = Date.now();
+    assert.deepStrictEqual(await runtime.waitStopped('acme', 'none', 5000), { timedOut: false });
+    assert.ok(Date.now() - t0 < 1000);
+    const child = slowChild(60000);
+    child.kill = () => true;
+    runtime._draining.set('acme/stuck', { slot: 1, port: 47291, child, account: 'run-a', since: Date.now(), lastSeen: Date.now() });
+    runtime.stop('acme', 'stuck');
+    assert.deepStrictEqual(await runtime.waitStopped('acme', 'stuck', 100), { timedOut: true });
+});
+
+test('a stop nobody awaits keeps nothing once its process has exited', async () => {
+    const child = slowChild(20);
+    runtime._running.set('acme/leak', { slot: 0, port: 47292, child, account: 'run-a', startedAt: Date.now(), proxyKey: 'k' });
+    runtime.stop('acme', 'leak');
+    await new Promise((r) => child.once('exit', r));
+    assert.ok(runtime._stopping, 'no view of the stopped processes');
+    assert.strictEqual(runtime._stopping.has('acme/leak'), false);
 });
