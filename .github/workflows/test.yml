@@ -17,6 +17,10 @@ jobs:
     # account. A green suite on Linux would be a green suite on a platform no
     # install uses.
     runs-on: windows-latest
+    # A full run takes minutes. Without a limit, a test file that never exits
+    # holds the job for GitHub's six hours; `npm test` also bounds each file
+    # (`--test-timeout` in package.json), so this is the backstop.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
