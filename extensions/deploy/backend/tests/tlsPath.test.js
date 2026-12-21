@@ -229,6 +229,55 @@ test('an oversized certificate does not hide a key that is a hard link to anothe
     assert.strictEqual(project.tls.enabled, false, 'nothing switched on');
 });
 
+test('a component ending in a dot or a space is malformed, a name that only holds dots is not', (t) => {
+    if (!WIN) return t.skip('win32 path semantics');
+    for (const p of [
+        path.join(ALPHA.root, 'deploy', 'own.', 'site.pem'),
+        path.join(ALPHA.root, 'deploy', 'own ', 'site.pem'),
+        path.join(OWN_DIR, 'site.pem.'),
+        `${OWN_DIR}\\...\\site.pem`
+    ]) {
+        for (const read of [true, false]) {
+            refused(confineTls(ALPHA, { certFile: p }, { read }), 'certFile', 'form');
+        }
+    }
+    // `.` and `..` are steps, folded away before the folder checks.
+    assert.strictEqual(confineTls(ALPHA, { certFile: `${OWN_DIR}\\.\\site.pem` }).ok, true);
+    assert.strictEqual(confineTls(ALPHA, { certFile: `${OWN_DIR}\\x\\..\\site.pem` }).ok, true);
+    assert.strictEqual(confineTls(ALPHA, { certFile: path.join(OWN_DIR, '..dots.pem') }, { read: false }).reason, 'unreadable');
+});
+
+test('a link that leads nowhere, named as the file itself, is outside, not missing', (t) => {
+    if (!WIN) return t.skip('win32 path semantics');
+    const nowhere = path.join(OWN_DIR, 'nowhere.key');
+    fs.symlinkSync(path.join(BETA.root, 'not-there'), nowhere, 'junction');
+    for (const read of [true, false]) {
+        refused(confineTls(ALPHA, { keyFile: nowhere }, { read }), 'keyFile', 'outside');
+    }
+});
+
+test('the key hook runs once, on the key, only once every check has passed', (t) => {
+    const seen = [];
+    const hook = (f) => seen.push(f);
+    const v = confineTls(ALPHA, { certFile: OWN_CERT, keyFile: OWN_KEY }, { protectKey: hook });
+    assert.strictEqual(v.ok, true, JSON.stringify(v));
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(fs.statSync(seen[0]).ino, fs.statSync(OWN_KEY).ino, 'the key, not the certificate');
+
+    seen.length = 0;
+    confineTls(ALPHA, { certFile: OWN_CERT, keyFile: OWN_KEY }, { read: false, protectKey: hook });
+    assert.strictEqual(seen.length, 0, 'a check that does not open the file does not touch it');
+    refused(confineTls(ALPHA, { keyFile: BETA_KEY }, { protectKey: hook }), 'keyFile', 'outside');
+    refused(confineTls(ALPHA, { certFile: ABSENT, keyFile: OWN_KEY }, { protectKey: hook }), 'certFile', 'unreadable');
+    const link = betaHardLink();
+    if (link) refused(confineTls(ALPHA, { keyFile: link }, { protectKey: hook }), 'keyFile', 'outside');
+    assert.strictEqual(seen.length, 0, 'nothing refused is touched');
+
+    const failed = confineTls(ALPHA, { certFile: OWN_CERT, keyFile: OWN_KEY },
+        { protectKey: () => { throw new Error('acl'); } });
+    refused(failed, 'keyFile', 'unprotected');
+});
+
 test('every descriptor is closed, including the first when the second is refused', (t) => {
     const link = betaHardLink();
     if (!link) return t.skip('this volume made no hard link');
@@ -342,13 +391,13 @@ test('a site folder is refused by name and by what it really is, missing file in
         refused(confineTls(ALPHA, { certFile: path.join(dataDir, 'absent.pem') }, { read }), 'certFile', 'outside');
     }
     if (!WIN) return;
-    // A trailing dot: lexically beside `sites`. Node opens every path in the
-    // `\\?\` form, where Windows strips nothing, so this names a folder that does
-    // not exist rather than `sites`. Whatever the reason, no byte comes back.
+    // A trailing dot: Windows strips it from a path in its usual form, so
+    // `sites.` may or may not mean `sites` depending on how the path is opened.
+    // Refused for its shape, so the answer does not depend on that.
     const dotted = path.join(ALPHA.root, 'deploy', 'sites.', 'p1', 'data');
-    const viaDot = confineTls(ALPHA, { certFile: path.join(dotted, 'own.pem') });
-    assert.strictEqual(viaDot.ok, false, JSON.stringify(viaDot));
-    assert.strictEqual(viaDot.bytes, undefined);
+    for (const read of [true, false]) {
+        refused(confineTls(ALPHA, { certFile: path.join(dotted, 'own.pem') }, { read }), 'certFile', 'form');
+    }
     // Through a junction under the tenant folder that leads into a site folder,
     // and for a missing file too: the nearest existing ancestor is what decides.
     const link = path.join(ALPHA.root, 'deploy', 'lnk-sites');

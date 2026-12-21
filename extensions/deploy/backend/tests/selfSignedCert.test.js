@@ -167,7 +167,11 @@ test('a protected site with no TLS gets a certificate signed by the tenant autho
     assert.strictEqual(project.tls.generated, true);
     assert.ok(project.tls.certFile.startsWith(ssc.certsDir(tp)));
     assert.strictEqual(protectedFiles.length, 2, 'authority key and site key');
-    assert.ok(protectedFiles.includes(project.tls.keyFile));
+    // Restricted under its fresh name, before it is renamed into place: the
+    // key never exists under its own name with the folder's ACL.
+    const keyDir = path.dirname(project.tls.keyFile);
+    assert.ok(protectedFiles.some((f) => path.dirname(f) === keyDir && path.basename(f).startsWith('.site-a.key.')),
+        JSON.stringify(protectedFiles));
     assert.strictEqual(saved.length, 1);
     const leaf = new crypto.X509Certificate(fs.readFileSync(project.tls.certFile));
     assert.ok(leaf.verify(new crypto.X509Certificate(ssc.caCertificate(tp)).publicKey));
@@ -256,4 +260,70 @@ test('a key that cannot be protected is removed and nothing is saved', () => {
     assert.strictEqual(project.tls, undefined);
     const left = fs.existsSync(ssc.certsDir(tp)) ? fs.readdirSync(ssc.certsDir(tp), { recursive: true }) : [];
     assert.ok(!left.some((f) => String(f).endsWith('.key')), `no key left: ${left}`);
+});
+
+test('a new pair replaces the old names, so a hard link to the old files keeps the old files only', (t) => {
+    const tp = tmpTenant();
+    const project = { id: 'site-g' };
+    const dir = ssc.certsDir(tp);
+    fs.mkdirSync(dir, { recursive: true });
+    const certFile = path.join(dir, 'site-g.crt');
+    const keyFile = path.join(dir, 'site-g.key');
+    fs.writeFileSync(certFile, 'old certificate');
+    fs.writeFileSync(keyFile, 'old key');
+    const elsewhere = fs.mkdtempSync(path.join(tp.root, 'other-'));
+    try {
+        fs.linkSync(certFile, path.join(elsewhere, 'c'));
+        fs.linkSync(keyFile, path.join(elsewhere, 'k'));
+    } catch (e) {
+        return t.skip(`this volume made no hard link: ${e.code}`);
+    }
+
+    assert.strictEqual(ssc.ensureFor(tp, project, opts({ want: true })), true);
+    assert.strictEqual(project.tls.keyFile, keyFile);
+    assert.strictEqual(fs.statSync(certFile).nlink, 1);
+    assert.strictEqual(fs.statSync(keyFile).nlink, 1);
+    assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'k'), 'utf8'), 'old key');
+    assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'c'), 'utf8'), 'old certificate');
+    assert.match(fs.readFileSync(keyFile, 'utf8'), /PRIVATE KEY/);
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => n.startsWith('.')), [], 'no temporary file left');
+});
+
+test('a key that cannot be protected leaves no temporary file behind', () => {
+    const tp = tmpTenant();
+    ssc.loadOrCreateCa(tp, opts());
+    assert.throws(() => ssc.ensureFor(tp, { id: 'site-h' }, {
+        want: true, protectKey: () => { throw new Error('acl'); }
+    }), /acl/);
+    assert.deepStrictEqual(fs.readdirSync(ssc.certsDir(tp)).filter((n) => n !== 'ca'), []);
+});
+
+test('the operator\'s own key is restricted when it is switched on, and refused when it cannot be', () => {
+    const tp = tmpTenant();
+    const dir = path.join(tp.root, 'deploy', 'own');
+    fs.mkdirSync(dir, { recursive: true });
+    const own = ssc.generate(ssc.hostNames(), ssc.generateCa());
+    const certFile = path.join(dir, 'c.crt');
+    const keyFile = path.join(dir, 'c.key');
+    fs.writeFileSync(certFile, own.cert);
+    fs.writeFileSync(keyFile, own.key);
+
+    const seen = [];
+    const project = { id: 'site-i', tls: { enabled: false, certFile, keyFile } };
+    assert.strictEqual(ssc.ensureFor(tp, project, opts({ gated: true, protectKey: (f) => seen.push(f) })), true);
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(fs.statSync(seen[0]).ino, fs.statSync(keyFile).ino);
+    // Already on: nothing to switch on, nothing done.
+    assert.strictEqual(ssc.ensureFor(tp, project, opts({ gated: true, protectKey: (f) => seen.push(f) })), false);
+    assert.strictEqual(seen.length, 1);
+
+    let saved = false;
+    const refused = { id: 'site-j', tls: { enabled: false, certFile, keyFile } };
+    assert.throws(() => ssc.ensureFor(tp, refused, {
+        gated: true,
+        protectKey: () => { throw new Error(`icacls failed on ${keyFile}`); },
+        save: () => { saved = true; }
+    }), (e) => e.code === 'tls_key_protect_failed' && !e.message.includes(dir));
+    assert.strictEqual(saved, false);
+    assert.deepStrictEqual(refused.tls, { enabled: false, certFile, keyFile });
 });

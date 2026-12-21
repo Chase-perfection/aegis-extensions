@@ -43,6 +43,7 @@ const projectStore = require('../projectStore');
 const siteServer = require('../siteServer');
 const runtime = require('../runtime');
 const ssc = require('../selfSignedCert');
+const keyAcl = require('../keyAcl');
 const github = require('../github');
 github.readRepoFile = async () => null;
 github.listRootEntries = async () => [];
@@ -205,6 +206,31 @@ function fetchPort(client, port, extra) {
         req.end();
     });
 }
+
+/**
+ * Every call to `keyAcl.protect`, by the real path it was given. Passed through
+ * to the real one unless `protectFails` is set: a key restricted on this
+ * machine must still be readable by the account that runs the tests.
+ */
+const realProtect = keyAcl.protect;
+const protectCalls = [];
+let protectFails = false;
+keyAcl.protect = (file, o) => {
+    protectCalls.push(file);
+    if (protectFails) {
+        throw Object.assign(new Error(`icacls failed on ${file}`), { code: 'key_acl_failed' });
+    }
+    return realProtect(file, o);
+};
+function sameFile(a, b) {
+    const norm = (p) => (WIN ? fs.realpathSync.native(p).toLowerCase() : fs.realpathSync.native(p));
+    try {
+        return norm(a) === norm(b);
+    } catch (_) {
+        return false;
+    }
+}
+const protectedNow = (file) => protectCalls.filter((f) => sameFile(f, file)).length;
 
 const getHttp = (port) => fetchPort(http, port);
 const getHttps = (port) => fetchPort(https, port, { rejectUnauthorized: false });
@@ -586,4 +612,186 @@ test('T16: a member is refused, and an admin of another tenant does not find the
     const download = await call(CERT_ROUTE, request('beta', id));
     assert.strictEqual(download.status, 404);
     assert.ok(storeBytes(ALPHA).equals(before));
+});
+
+/* ------------------------------------------------------------------ */
+/* the key of the tenant's own, once accepted                          */
+/* ------------------------------------------------------------------ */
+
+/** A pair of `alpha`'s own in a folder of its own, written fresh: it inherits the folder's ACL. */
+function ownPair(name) {
+    const dir = path.join(ALPHA.root, 'deploy', name);
+    fs.mkdirSync(dir, { recursive: true });
+    const certFile = path.join(dir, 'site.pem');
+    const keyFile = path.join(dir, 'site.key');
+    fs.writeFileSync(certFile, OWN_PAIR.cert);
+    fs.writeFileSync(keyFile, OWN_PAIR.key);
+    return { dir, certFile, keyFile };
+}
+
+test('a key of the tenant\'s own is restricted to the service when it is saved', async () => {
+    const own = ownPair('own-acl');
+
+    protectCalls.length = 0;
+    const on = await postTls(makeIdle('acl-on'), { enabled: true, certFile: own.certFile, keyFile: own.keyFile });
+    assert.strictEqual(on.status, 200, JSON.stringify(on.body));
+    assert.strictEqual(protectedNow(own.keyFile), 1, 'the key is restricted once');
+    assert.strictEqual(protectedNow(own.certFile), 0, 'a certificate is public and left as it is');
+    if (WIN) {
+        // `(I)` marks an entry inherited from the folder, `BUILTIN\Users` among
+        // them on a data root. None may be left on the key.
+        const acl = execFileSync(path.join(process.env.SystemRoot, 'System32', 'icacls.exe'), [own.keyFile], { encoding: 'utf8' });
+        assert.ok(!acl.includes('(I)'), `the key still inherits: ${acl}`);
+    }
+
+    // Saved with HTTPS off: named, so restricted all the same.
+    const again = ownPair('own-acl-off');
+    protectCalls.length = 0;
+    const off = await postTls(makeIdle('acl-off'), { enabled: false, certFile: again.certFile, keyFile: again.keyFile });
+    assert.strictEqual(off.status, 200, JSON.stringify(off.body));
+    assert.strictEqual(protectedNow(again.keyFile), 1);
+
+    // A key not there yet: accepted with HTTPS off, and nothing to restrict.
+    protectCalls.length = 0;
+    const missing = await postTls(makeIdle('acl-missing'), {
+        enabled: false, certFile: again.certFile, keyFile: path.join(again.dir, 'absent.key')
+    });
+    assert.strictEqual(missing.status, 200, JSON.stringify(missing.body));
+    assert.strictEqual(protectCalls.length, 0);
+});
+
+test('the protection route restricts a stored key of the tenant\'s own when it switches HTTPS on', async () => {
+    const own = ownPair('own-acl-auth');
+    const id = makeIdle('acl-auth', { enabled: false, certFile: own.certFile, keyFile: own.keyFile });
+    protectCalls.length = 0;
+    await call(AUTH_ROUTE, request('alpha', id, { method: 'ldap', allowedGroups: ['Ops'] }));
+    assert.strictEqual(protectedNow(own.keyFile), 1);
+});
+
+test('a key that cannot be restricted is refused, and nothing is saved', async (t) => {
+    protectFails = true;
+    t.after(() => { protectFails = false; });
+    const own = ownPair('own-acl-fail');
+    errors.length = 0;
+
+    let id = makeIdle('acl-fail-on');
+    let before = storeBytes(ALPHA);
+    assertRefused(await postTls(id, { enabled: true, certFile: own.certFile, keyFile: own.keyFile }),
+        'tls_key_protect_failed', before);
+
+    id = makeIdle('acl-fail-off');
+    before = storeBytes(ALPHA);
+    assertRefused(await postTls(id, { enabled: false, certFile: own.certFile, keyFile: own.keyFile }),
+        'tls_key_protect_failed', before);
+
+    id = makeIdle('acl-fail-auth', { enabled: false, certFile: own.certFile, keyFile: own.keyFile });
+    before = storeBytes(ALPHA);
+    assertRefused(await call(AUTH_ROUTE, request('alpha', id, { method: 'ldap', allowedGroups: ['Ops'] })),
+        'tls_key_protect_failed', before);
+
+    assert.ok(errors.every((l) => !l.includes(own.dir)), `no path in the log: ${JSON.stringify(errors)}`);
+});
+
+test('a protected site whose own key cannot be restricted stays down at start, in clear as in TLS', async (t) => {
+    protectFails = true;
+    t.after(() => { protectFails = false; });
+    const own = ownPair('own-acl-start');
+    const port = await freePort();
+    const id = makeIdle('acl-start', { enabled: false, certFile: own.certFile, keyFile: own.keyFile },
+        { port, auth: { method: 'ldap', enabled: true, allowedGroups: ['Ops'] }, notices: { inject: false } });
+    t.after(() => siteServer.stopSiteFor('alpha', id));
+    const current = projectStore.currentDir(ALPHA, id);
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, 'index.html'), 'must not be served');
+
+    const before = storeBytes(ALPHA);
+    errors.length = 0;
+    const server = siteServer.startSiteFor({ slug: 'alpha', tenantPaths: ALPHA, project: projectStore.getProject(ALPHA, id) });
+    assert.strictEqual(server, null, 'the site must not start');
+    assert.ok(storeBytes(ALPHA).equals(before), 'the record is left as it was');
+    assert.ok(errors.some((l) => l.includes(id)), JSON.stringify(errors));
+    assert.ok(errors.every((l) => !l.includes(own.dir)), `no path in the log: ${JSON.stringify(errors)}`);
+    assert.strictEqual((await getHttp(port)).ok, false, 'nothing in clear');
+    assert.strictEqual((await getHttps(port)).ok, false, 'nothing encrypted');
+});
+
+test('a key refused for its place is never restricted', async () => {
+    protectCalls.length = 0;
+    await postTls(makeIdle('acl-beta'), { enabled: true, certFile: OWN_CERT, keyFile: BETA_KEY });
+    await postTls(makeIdle('acl-beta-off'), { enabled: false, certFile: OWN_CERT, keyFile: BETA_KEY });
+    const link = path.join(OWN_DIR, 'h.key');
+    if (fs.existsSync(link)) {
+        await postTls(makeIdle('acl-link'), { enabled: true, certFile: OWN_CERT, keyFile: link });
+        await postTls(makeIdle('acl-link-off'), { enabled: false, certFile: OWN_CERT, keyFile: link });
+    }
+    assert.strictEqual(protectedNow(BETA_KEY), 0, 'the ACL of another tenant\'s key is never rewritten');
+});
+
+/* ------------------------------------------------------------------ */
+/* a generated pair someone else linked to                             */
+/* ------------------------------------------------------------------ */
+
+test('a hard link set on a generated pair does not survive saving HTTPS with both fields empty', async (t) => {
+    const id = makeIdle('relink');
+    const first = await postTls(id, { enabled: true });
+    assert.strictEqual(first.status, 200, JSON.stringify(first.body));
+    const { certFile, keyFile } = projectStore.getProject(ALPHA, id).tls;
+    const oldCert = fs.readFileSync(certFile);
+    const oldKey = fs.readFileSync(keyFile);
+
+    // Where a site of another tenant writes: its own data folder.
+    const trap = projectStore.dataDir(BETA, 'p9');
+    fs.mkdirSync(trap, { recursive: true });
+    try {
+        fs.linkSync(certFile, path.join(trap, 'c.crt'));
+        fs.linkSync(keyFile, path.join(trap, 'k.key'));
+    } catch (e) {
+        return t.skip(`this volume made no hard link: ${e.code}`);
+    }
+
+    const again = await postTls(id, { enabled: true });
+    assert.strictEqual(again.status, 200, JSON.stringify(again.body));
+    const tls = projectStore.getProject(ALPHA, id).tls;
+    assert.strictEqual(tls.generated, true);
+    for (const f of [tls.certFile, tls.keyFile]) {
+        assert.strictEqual(fs.statSync(f).nlink, 1, `${path.basename(f)} has one name again`);
+    }
+    assert.ok(!fs.readFileSync(tls.keyFile).equals(oldKey), 'a new key is made');
+    assert.ok(fs.readFileSync(path.join(trap, 'k.key')).equals(oldKey), 'the link keeps the old key only');
+    assert.ok(fs.readFileSync(path.join(trap, 'c.crt')).equals(oldCert), 'the link keeps the old certificate only');
+});
+
+/* ------------------------------------------------------------------ */
+/* names Windows would rewrite, and links that lead nowhere            */
+/* ------------------------------------------------------------------ */
+
+test('a path component ending in a dot or a space is refused as malformed', async (t) => {
+    if (!WIN) return t.skip('win32 path semantics');
+    const cases = [
+        path.join(ALPHA.root, 'deploy', 'sites.', 'p1', 'data', 'absent.pem'),
+        path.join(ALPHA.root, 'deploy', 'own ', 'site.pem'),
+        path.join(OWN_DIR, '...', 'site.pem')
+    ];
+    for (const enabled of [true, false]) {
+        const id = makeIdle(`dots-${enabled}`);
+        for (const certFile of cases) {
+            const before = storeBytes(ALPHA);
+            const answer = await postTls(id, { enabled, certFile, keyFile: OWN_KEY });
+            assert.strictEqual(answer.status, 400, `${enabled} ${certFile}: got ${answer.status} ${JSON.stringify(answer.body)}`);
+            assert.strictEqual(answer.body.error, 'bad_cert_path', certFile);
+            assert.ok(storeBytes(ALPHA).equals(before), certFile);
+        }
+    }
+});
+
+test('a junction that leads nowhere, named as the file itself, is refused as outside', async (t) => {
+    if (!WIN) return t.skip('win32 path semantics');
+    const link = path.join(OWN_DIR, 'dangling.key');
+    junction(path.join(BETA.root, 'deploy', 'not-there'), link);
+    const id = makeIdle('dangling', { enabled: true, certFile: OWN_CERT, keyFile: OWN_KEY });
+    for (const enabled of [false, true]) {
+        const before = storeBytes(ALPHA);
+        const answer = await postTls(id, { enabled, certFile: OWN_CERT, keyFile: link });
+        assertRefused(answer, 'key_path_outside_tenant', before);
+    }
 });
