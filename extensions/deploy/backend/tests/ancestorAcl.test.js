@@ -64,11 +64,22 @@ function available(file, args) {
     }
 }
 
+/**
+ * The environment for Windows PowerShell 5.1: without PSModulePath, which PowerShell 7
+ * (a CI runner's default shell) fills with its own modules, so 5.1 rebuilds its own path
+ * and can load Get-Acl.
+ */
+function windowsPowerShellEnv(extra) {
+    const env = Object.assign({}, process.env, extra);
+    for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+    return env;
+}
+
 /** Windows PowerShell 5.1 on `script`, the folders in `PROBE_DIRS`, one a line. */
 function powershell(script, dirs) {
     return execFileSync(system32('WindowsPowerShell\\v1.0\\powershell.exe'),
         ['-NoProfile', '-NonInteractive', '-Command', script],
-        { encoding: 'utf8', env: Object.assign({}, process.env, { PROBE_DIRS: dirs.join('\n') }), windowsHide: true });
+        { encoding: 'utf8', env: windowsPowerShellEnv({ PROBE_DIRS: dirs.join('\n') }), windowsHide: true });
 }
 
 const SYSTEM_ONLY = 'D:P(A;;FA;;;SY)';
