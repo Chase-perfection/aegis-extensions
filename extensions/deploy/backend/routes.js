@@ -283,6 +283,20 @@ function outsideTenant(v) {
     return !v.ok && (v.reason === 'form' || v.reason === 'outside');
 }
 
+/**
+ * Restricts the key an operator names to SYSTEM and the service account, as a
+ * generated key is. A copy made in the tenant folder inherits the ACL of the
+ * data root, which lets every local account read it, the accounts that run
+ * other tenants' sites included. Looked up on each call so the tests can
+ * replace it.
+ */
+const protectOwnKey = (file) => require('./keyAcl').protect(file);
+
+/** Logged when the key named for a site could not be restricted. No path: the path is the operator's input. */
+function logUnprotected(req) {
+    console.error(`[Deploy] ${req.tenant.slug}: ${req.params.id} the HTTPS key could not be restricted to the service`);
+}
+
 /** The code `POST .../tls` answers for a path refused by its shape or its folder. */
 function certPathError(v) {
     const which = v.field === 'keyFile' ? 'key' : 'cert';
@@ -2991,6 +3005,11 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
      * files runs as LocalSystem: without the check, an admin of one tenant
      * could name the key of another and have their site serve it, and the
      * download route below would hand out the other tenant's certificate.
+     *
+     * The key named is then restricted to the service (`protectOwnKey`),
+     * whether HTTPS is switched on or off, as long as the file is there. A key
+     * that cannot be restricted is refused with `tls_key_protect_failed` and
+     * nothing is saved.
      */
     router.post('/api/deploy/projects/:id/tls', requireOptIn, requireRole('admin'), async (req, res) => {
         if (!projectStore.PROJECT_ID_RE.test(req.params.id || '')) {
@@ -3018,12 +3037,14 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // No file named: Aegis makes one, or keeps the one it made, and
             // says where it is. The operator can still name their own later.
             // A generated pair is kept only while it is inside the tenant
-            // folder. One that is not (data moved, record edited by hand) is
-            // dropped unread and a new one made: this is the way back for a
-            // site stopped by the check, without touching the old files.
+            // folder with a single name. One that is not (data moved, record
+            // edited by hand, a hard link made to it) is dropped and a new one
+            // made under the same names, which a link to the old files does
+            // not follow: this is the way back for a site stopped by the
+            // check, without touching the old files.
             const prior = project.tls || {};
             const keep = prior.generated === true && !outsideTenant(confineTls(req.tenantPaths,
-                { certFile: prior.certFile || '', keyFile: prior.keyFile || '' }, { read: false }));
+                { certFile: prior.certFile || '', keyFile: prior.keyFile || '' }));
             project.tls = keep ? prior : null;
             try {
                 selfSignedCert.ensureFor(req.tenantPaths, project, {
@@ -3033,6 +3054,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 project.tls = prior;
                 if (e.code === 'tls_path_outside_tenant') {
                     return res.status(400).json({ success: false, error: 'tls_path_outside_tenant' });
+                }
+                if (e.code === 'tls_key_protect_failed') {
+                    logUnprotected(req);
+                    return res.status(400).json({ success: false, error: 'tls_key_protect_failed' });
                 }
                 console.error(`[Deploy] ${req.tenant.slug}: ${req.params.id} certificate generation failed: ${e.message}`);
                 return res.status(500).json({ success: false, error: 'tls_generate_failed' });
@@ -3047,8 +3072,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             const v = confineTls(req.tenantPaths, {
                 certFile: blank(body.certFile) ? '' : body.certFile,
                 keyFile: blank(body.keyFile) ? '' : body.keyFile
-            });
+            }, { protectKey: protectOwnKey });
             if (!v.ok) {
+                if (v.reason === 'unprotected') {
+                    logUnprotected(req);
+                    return res.status(400).json({ success: false, error: 'tls_key_protect_failed' });
+                }
                 if (v.reason === 'unreadable') {
                     return res.status(400).json({ success: false, error: 'tls_cert_unreadable', tls: tlsView(project) });
                 }
@@ -3066,7 +3095,7 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             // typing them again. Only `enabled` decides whether they are used.
             // A path sent is held to the same folder rule, and a refused one is
             // refused, never quietly swapped for the old one. A file that is
-            // only missing is accepted: nothing reads a path that is off, and
+            // only missing is accepted: no site uses a path that is off, and
             // switching back on checks it again, read included.
             const prior = project.tls || {};
             const sent = {};
@@ -3075,6 +3104,19 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             const v = confineTls(req.tenantPaths, sent, { read: false });
             if (!v.ok && v.reason !== 'unreadable') {
                 return res.status(400).json({ success: false, error: certPathError(v) });
+            }
+            // A key that is there is opened, checked and restricted as when
+            // switching on: a second name for it is refused, and it does not
+            // stay readable by every local account while HTTPS is off.
+            if (sent.keyFile !== undefined) {
+                const k = confineTls(req.tenantPaths, { keyFile: sent.keyFile }, { protectKey: protectOwnKey });
+                if (!k.ok && k.reason === 'unprotected') {
+                    logUnprotected(req);
+                    return res.status(400).json({ success: false, error: 'tls_key_protect_failed' });
+                }
+                if (!k.ok && k.reason !== 'unreadable') {
+                    return res.status(400).json({ success: false, error: certPathError(k) });
+                }
             }
             tls = {
                 enabled: false,
@@ -3683,6 +3725,10 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 // anything is saved, rather than saved and left stopped.
                 if (e.code === 'tls_path_outside_tenant') {
                     return res.status(400).json({ success: false, error: 'tls_path_outside_tenant' });
+                }
+                if (e.code === 'tls_key_protect_failed') {
+                    logUnprotected(req);
+                    return res.status(400).json({ success: false, error: 'tls_key_protect_failed' });
                 }
                 console.error(`[Deploy] ${req.tenant.slug}: ${req.params.id} certificate generation failed: ${e.message}`);
                 return res.status(500).json({ success: false, error: 'tls_generate_failed' });

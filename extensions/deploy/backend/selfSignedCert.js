@@ -263,12 +263,36 @@ const defaultProtect = (f) => require('./keyAcl').protect(f);
  * If the restriction fails the key is removed and the error thrown, so no key
  * is ever left readable.
  */
-function writeKey(keyFile, key, protectKey) {
-    fs.writeFileSync(keyFile, key, { encoding: 'utf8', mode: 0o600 });
+function writeKey(keyFile, key, protectKey, flag = 'w') {
+    fs.writeFileSync(keyFile, key, { encoding: 'utf8', mode: 0o600, flag });
     try {
         protectKey(keyFile);
     } catch (e) {
         try { fs.rmSync(keyFile, { force: true }); } catch (_) { /* best effort */ }
+        throw e;
+    }
+}
+
+/**
+ * Writes each new file under a fresh name in the folder of its target, then,
+ * once every one is written, renames each over its target. A name then holds a
+ * new file with one link only: a hard link someone made to the old file keeps
+ * the old file, and nothing written here reaches it. Writing in place would go
+ * through every name of the file. Every fresh name left is removed when
+ * anything fails.
+ *
+ * entries : `[{ target, write(tmpPath) }]`.
+ */
+function replaceFiles(entries) {
+    const tmps = entries.map(({ target }) => path.join(path.dirname(target),
+        `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.tmp`));
+    try {
+        entries.forEach(({ write }, i) => write(tmps[i]));
+        entries.forEach(({ target }, i) => fs.renameSync(tmps[i], target));
+    } catch (e) {
+        for (const tmp of tmps) {
+            try { fs.rmSync(tmp, { force: true }); } catch (_) { /* best effort */ }
+        }
         throw e;
     }
 }
@@ -479,13 +503,28 @@ function needsRenewal(tenantPaths, certFile, caCert, now = Date.now()) {
  * and the caller refuses (the routes) or keeps the site down (`startSiteFor`).
  * The pair is read to find that out, so a hard link is caught here too. A file
  * that is only missing does not throw, as before.
+ *
+ * The operator's own key is restricted to the service with `protectKey` when
+ * it is switched on here, as it is when the TLS route saves it: a copy in the
+ * tenant folder inherits an ACL every local account can read. A key that
+ * cannot be restricted throws `tls_key_protect_failed`, and nothing is
+ * switched on or saved.
+ *
+ * A new pair is written under fresh names and renamed over the old ones, so a
+ * hard link to the old files never reaches the new ones.
  */
 function ensureFor(tenantPaths, project, { gated = false, want = false, extraNames = [], protectKey = defaultProtect, save } = {}) {
     const t = project.tls || {};
     if (t.enabled !== true && !gated && !want) return false;
     const named = !!(t.certFile && t.keyFile);
+    const switchingOnOwn = named && t.generated !== true && t.enabled !== true;
     if (named) {
-        const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile });
+        const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile },
+            switchingOnOwn ? { protectKey } : undefined);
+        if (!v.ok && v.reason === 'unprotected') {
+            throw Object.assign(new Error('the HTTPS key could not be restricted to the service'),
+                { code: 'tls_key_protect_failed' });
+        }
         if (!v.ok && v.reason !== 'unreadable') {
             throw Object.assign(new Error('TLS path outside the tenant folder'), { code: 'tls_path_outside_tenant' });
         }
@@ -508,8 +547,10 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
     const { cert, key } = generate(hostNames(extraNames), ca);
     const certFile = path.join(dir, `${project.id}.crt`);
     const keyFile = path.join(dir, `${project.id}.key`);
-    writeKey(keyFile, key, protectKey);
-    fs.writeFileSync(certFile, cert, 'utf8');
+    replaceFiles([
+        { target: keyFile, write: (tmp) => writeKey(tmp, key, protectKey, 'wx') },
+        { target: certFile, write: (tmp) => fs.writeFileSync(tmp, cert, { encoding: 'utf8', flag: 'wx' }) }
+    ]);
     project.tls = { enabled: true, certFile, keyFile, generated: true };
     if (save) save(project);
     return true;

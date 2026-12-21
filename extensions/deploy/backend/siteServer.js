@@ -865,6 +865,12 @@ function startSiteFor({ slug, tenantPaths, project }) {
         // a pair would otherwise reach `tlsOptionsFor`, get null for "plain",
         // and open in clear.
         if (e.code === 'tls_path_outside_tenant') return refuseOutside(slug, project.id);
+        // Same reason: the operator's key was not switched on, and the site
+        // would otherwise open in clear. No path in the line.
+        if (e.code === 'tls_key_protect_failed') {
+            console.error(`[Deploy] ${slug}: ${project.id} HTTPS key could not be restricted to the service, site not started`);
+            return null;
+        }
         console.error(`[Deploy] ${k}: could not generate an HTTPS certificate: ${e.message}`);
     }
 

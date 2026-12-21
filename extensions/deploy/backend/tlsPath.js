@@ -73,7 +73,13 @@ function shapeOf(value) {
     if (WIN) {
         // An alternate data stream: `x.pem:stream` is "inside" lexically.
         if (p.indexOf(':', 2) !== -1) return null;
-        if (p.split(/[\\/]/).some((c) => RESERVED_RE.test(c))) return null;
+        const parts = p.split(/[\\/]/);
+        if (parts.some((c) => RESERVED_RE.test(c))) return null;
+        // Windows drops a trailing dot or space from a name in the usual form
+        // of a path, and keeps it in the `\\?\` form: `sites.` would name
+        // `sites` or another folder depending on how it is opened. `.` and
+        // `..` are steps, folded away by `path.resolve`.
+        if (parts.some((c) => c !== '.' && c !== '..' && /[. ]$/.test(c))) return null;
     }
     return p;
 }
@@ -87,11 +93,16 @@ function errnoOf(e) {
  * `opts.read` is false, reads them.
  *
  * paths : `{ certFile?, keyFile? }`, only the fields present are checked.
- * opts  : `{ read = true, fs }`. `fs` is injected by the tests only.
+ * opts  : `{ read = true, protectKey, fs }`. `fs` is injected by the tests only.
+ *         `protectKey(realPath)`, when given and when reading, is called once
+ *         on the key after every check has passed and before any byte is
+ *         read, with the descriptor still open. It restricts who can read the
+ *         key; a throw refuses the pair as `unprotected`. Nothing refused is
+ *         ever passed to it, so it never rewrites the ACL of a file outside.
  * Returns:
  *   `{ ok: true, bytes: { certFile?, keyFile? } }`  when reading,
  *   `{ ok: true }`                                    when not,
- *   `{ ok: false, field, reason: 'form'|'outside'|'unreadable', errno? }`.
+ *   `{ ok: false, field, reason: 'form'|'outside'|'unreadable'|'unprotected', errno? }`.
  *
  * Every step runs over every field before the next starts, and from the real
  * checks on, a field found `outside` wins over a field found `unreadable`: a
@@ -152,12 +163,17 @@ function confineTls(tenantPaths, paths, opts) {
             real[f] = fs.realpathSync.native(abs[f]);
             if (!allowedReal(real[f])) verdicts[f] = { reason: 'outside' };
         } catch (e) {
-            // The file cannot be resolved. Where would it be? The nearest
-            // ancestor that exists says, so that a junction to another tenant
-            // is "outside" whether or not the file behind it exists.
-            verdicts[f] = ancestorAllowed(fs, abs[f], realRoot, realSites)
-                ? { reason: 'unreadable', errno: errnoOf(e) }
-                : { reason: 'outside' };
+            // The file cannot be resolved. A link that leads nowhere is not a
+            // missing file: where it points is what it is, and it is not
+            // inside. Otherwise, where would the file be? The nearest ancestor
+            // that exists says, so that a junction to another tenant is
+            // "outside" whether or not the file behind it exists.
+            if (isLink(fs, abs[f])) verdicts[f] = { reason: 'outside' };
+            else {
+                verdicts[f] = ancestorAllowed(fs, abs[f], realRoot, realSites)
+                    ? { reason: 'unreadable', errno: errnoOf(e) }
+                    : { reason: 'outside' };
+            }
         }
     }
     const refusal = pick(fields, verdicts);
@@ -173,6 +189,14 @@ function confineTls(tenantPaths, paths, opts) {
         }
         const late = pick(fields, verdicts);
         if (late) return late;
+
+        if (o.protectKey && fields.includes('keyFile')) {
+            try {
+                o.protectKey(real.keyFile);
+            } catch (_) {
+                return { ok: false, field: 'keyFile', reason: 'unprotected' };
+            }
+        }
 
         const bytes = {};
         for (const f of fields) {
@@ -210,6 +234,15 @@ function ancestorAllowed(fs, abs, realRoot, realSites) {
         const up = path.dirname(dir);
         if (up === dir) return false;
         dir = up;
+    }
+}
+
+/** Whether `p` itself is a symbolic link or a junction, whatever it leads to. */
+function isLink(fs, p) {
+    try {
+        return fs.lstatSync(p).isSymbolicLink();
+    } catch (_) {
+        return false;
     }
 }
 
