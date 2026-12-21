@@ -95,7 +95,19 @@ function remove({ slug, tenantPaths, projectId }) {
     // owns holding a runtime account nothing can hand out again.
     runtime.stop(slug, projectId);
     siteServer.stopSiteFor(slug, projectId);
-    const removed = projectStore.deleteProject(tenantPaths, projectId);
+    let removed;
+    try {
+        // The purge waits for the processes just killed to exit.
+        removed = projectStore.deleteProject(tenantPaths, projectId, { stopped: runtime.waitStopped(slug, projectId) });
+    } catch (e) {
+        // A file in use: the project is kept whole, so is its listener. Its
+        // process, if it had one, is started again by keepRunning.
+        if (e.code === 'project_busy') {
+            const project = projectStore.getProject(tenantPaths, projectId);
+            if (project) siteServer.startSiteFor({ slug, tenantPaths, project });
+        }
+        throw e;
+    }
     if (!removed) return null;
 
     siteAuth.invalidate(slug, projectId);
@@ -131,9 +143,17 @@ function expireAll({ pathsFor, tenantsRoot }) {
     const now = Date.now();
     let removed = 0;
     for (const { slug, tenantPaths } of projectStore.tenantsWithProjects(tenantsRoot(), pathsFor)) {
+        // A deletion a restart cut short. Not awaited: the sweep holds nothing.
+        projectStore.resumePurges(tenantPaths).catch(() => { });
         for (const project of projectStore.listProjects(tenantPaths)) {
             if (!isExpired(project, now, siteServer.lastTouch(slug, project.id))) continue;
-            remove({ slug, tenantPaths, projectId: project.id });
+            try {
+                remove({ slug, tenantPaths, projectId: project.id });
+            } catch (e) {
+                // In use right now: the next sweep tries again.
+                console.warn(`[Deploy] ${slug}: preview ${project.id} not removed: ${e.message}`);
+                continue;
+            }
             removed += 1;
             console.log(`[Deploy] ${slug}: preview ${project.id} (${project.branch}) expired after ${Math.round(EXPIRY_MS / 86400000)} days unused`);
         }

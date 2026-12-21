@@ -1821,24 +1821,33 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             return res.status(409).json({ success: false, error: 'busy' });
         }
 
-        // The previews go first. A preview whose parent record is gone is a
-        // port and a folder nothing on the page can reach.
-        for (const preview of previews.listFor(req.tenantPaths, req.params.id)) {
-            if (isDeploying(req.tenant.slug, preview.id)) {
-                return res.status(409).json({ success: false, error: 'busy' });
+        // A file of the project in use (a request being served, a process not
+        // yet gone): the project is kept whole, and the page says to try again.
+        let removed;
+        try {
+            // The previews go first. A preview whose parent record is gone is a
+            // port and a folder nothing on the page can reach.
+            for (const preview of previews.listFor(req.tenantPaths, req.params.id)) {
+                if (isDeploying(req.tenant.slug, preview.id)) {
+                    return res.status(409).json({ success: false, error: 'busy' });
+                }
+                previews.remove({
+                    slug: req.tenant.slug, tenantPaths: req.tenantPaths, projectId: preview.id
+                });
             }
-            previews.remove({
-                slug: req.tenant.slug, tenantPaths: req.tenantPaths, projectId: preview.id
-            });
-        }
 
-        // One sequence, in `previews.js`, because the expiry sweep runs it too:
-        // the listener, the record, the files, and everything keyed on the id.
-        // The id is handed to the next project of the same name, so a session, a
-        // lockout, a cached rule or a build console left behind is inherited.
-        const removed = previews.remove({
-            slug: req.tenant.slug, tenantPaths: req.tenantPaths, projectId: req.params.id
-        });
+            // One sequence, in `previews.js`, because the expiry sweep runs it too:
+            // the listener, the record, the files, and everything keyed on the id.
+            // The id is handed to the next project of the same name, so a session, a
+            // lockout, a cached rule or a build console left behind is inherited.
+            removed = previews.remove({
+                slug: req.tenant.slug, tenantPaths: req.tenantPaths, projectId: req.params.id
+            });
+        } catch (e) {
+            if (e.code !== 'project_busy') throw e;
+            console.warn(`[Deploy] ${req.tenant.slug}: ${req.params.id} not deleted: ${e.message}`);
+            return res.status(409).json({ success: false, error: 'project_busy' });
+        }
         if (!removed) return res.status(404).json({ success: false, error: 'unknown_project' });
         console.log(`[Deploy] ${req.tenant.slug}: ${req.params.id} deleted by ${req.user.email}`);
         // The name, so the page can say what it removed. By the time the answer

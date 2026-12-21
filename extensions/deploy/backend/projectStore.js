@@ -18,6 +18,7 @@
 
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -188,23 +189,171 @@ function saveProject(tenantPaths, project, options) {
     return row;
 }
 
+/** A deleted project's folder, moved aside until its purge ends. */
+const PARKED_PREFIX = '.deleted-';
+/** A parked folder the purge would not remove: left for an administrator. */
+const RESIDUE_PREFIX = '.residue-';
+
+function sitesDir(tenantPaths) {
+    return path.join(deployRoot(tenantPaths), 'sites');
+}
+
+const hex = () => crypto.randomBytes(16).toString('hex');
+
 /**
  * Forgets a project and deletes the files it was serving.
  *
- * The record goes first. A crash between the two leaves an orphan folder, which
- * costs disk and nothing else; the other order would leave a project on the page
- * whose site is gone.
+ * The folder is moved aside first, in one call, then the record goes: a
+ * project made again under the same id starts from an empty folder, and a
+ * crash after the move leaves a parked folder the next sweep takes up
+ * (`resumePurges`). Windows refuses to move a folder with a file open in it,
+ * a request being served or a process not yet gone: the project is then kept
+ * whole and the error says `project_busy` (409), to try again. No wait here:
+ * the request answers at once.
+ *
+ * What was parked is removed off the request, by `purge` (`purgeParked`),
+ * after `stopped` settles: the promise of the project's processes exiting.
  */
-function deleteProject(tenantPaths, id) {
+function deleteProject(tenantPaths, id, { purge = purgeParked, stopped } = {}) {
     const projects = readAll(tenantPaths);
     const project = projects.find((p) => p.id === id);
     if (!project) return null;
 
-    writeAll(tenantPaths, projects.filter((p) => p.id !== id));
     // projectDir asserts the id, so a value that is not a plain slug never
-    // reaches rmSync.
-    fs.rmSync(projectDir(tenantPaths, id), { recursive: true, force: true });
+    // reaches the rename.
+    const dir = projectDir(tenantPaths, id);
+    let parked = path.join(sitesDir(tenantPaths), PARKED_PREFIX + hex());
+    try {
+        fs.renameSync(dir, parked);
+    } catch (e) {
+        if (e.code !== 'ENOENT') {
+            throw Object.assign(new Error(`${id}: a file of the project is in use (${e.code}), try again in a moment`),
+                { code: 'project_busy', status: 409 });
+        }
+        parked = null;
+    }
+    writeAll(tenantPaths, projects.filter((p) => p.id !== id));
+    if (parked) {
+        // purgeParked yields before its first file call: the request is not held.
+        const warn = (e) => console.warn(`[Deploy] ${parked}: purge failed, taken up again later: ${e.message}`);
+        try {
+            Promise.resolve(purge(parked, { stopped })).catch(warn);
+        } catch (e) {
+            warn(e);
+        }
+    }
     return project;
+}
+
+/** Purges in progress, so a sweep does not start a second one on the same folder. */
+const purging = new Set();
+
+/**
+ * Removes a parked project folder. Resolves `{ removed: true }`, or
+ * `{ residue }` with the folder it was renamed to.
+ *
+ * Nothing is touched before `stopped` settles. Then the folders a site
+ * account wrote, `data` and each `run-home\<port>`, are removed as each
+ * account holding an explicit entry on them (`runAsAccount`): the backend
+ * never walks a tree an account writes, since another project may run as that
+ * account by now. One granted to a SID that is not a known account cannot be
+ * removed that way and is not walked either: the whole folder is renamed
+ * `.residue-<hex>` and left for an administrator. The rest only SYSTEM wrote,
+ * and goes as SYSTEM.
+ *
+ * `deps` is for the tests: the accounts, the SID lookup, the runner, the
+ * access-list reader and the platform.
+ */
+async function purgeParked(parked, deps = {}) {
+    const {
+        stopped,
+        accounts = () => require('./runtime').accounts(),
+        sidOf = (a) => require('./ancestorAcl').accountSid(a),
+        runAs = (o) => require('./build/launcher').runAsAccount(o),
+        acl = require('./keyAcl'),
+        platform = process.platform
+    } = deps;
+    if (purging.has(parked)) return { removed: false };
+    purging.add(parked);
+    try {
+        // Always awaited, even when there is nothing to wait for: the caller
+        // is a request, and what follows reads the disk.
+        await stopped;
+        const guard = require('./build/symlinkGuard');
+        if (platform === 'win32') {
+            const written = [];
+            const data = path.join(parked, 'data');
+            if (fs.existsSync(data)) written.push(data);
+            const homes = path.join(parked, 'run-home');
+            if (guard.isPlainDir(homes)) for (const n of fs.readdirSync(homes)) written.push(path.join(homes, n));
+
+            const bySid = new Map();
+            for (const account of accounts()) bySid.set(await sidOf(account), account);
+            const ours = new Set([acl.SYSTEM_SID, acl.ADMINISTRATORS_SID, 'S-1-3-4', acl.serviceSid()]);
+            const plan = [];
+            for (const dir of written) {
+                if (guard.entryIsLink(dir)) {
+                    guard.removeLink(dir);
+                    continue;
+                }
+                const explicit = acl.daclEntries(dir).filter((e) => e.type === 'A' && !e.flags.includes('ID')).map((e) => e.sid);
+                const unknown = explicit.filter((sid) => !ours.has(sid) && !bySid.has(sid));
+                if (unknown.length) return leaveResidue(parked, `${dir} is granted to ${unknown.join(', ')}`);
+                plan.push({ dir, accounts: [...new Set(explicit.filter((sid) => bySid.has(sid)).map((sid) => bySid.get(sid)))] });
+            }
+            if (plan.some((p) => p.accounts.length)) {
+                const logDir = guard.makeSystemDir(path.join(parked, 'purge-logs'), { platform, acl });
+                for (const { dir, accounts: who } of plan) {
+                    for (const account of who) {
+                        if (fs.existsSync(dir)) await runAs({ account, target: dir, logDir });
+                    }
+                }
+            }
+            // One no account was ever granted, only SYSTEM wrote: it goes with the rest.
+            for (const { dir } of plan.filter((p) => p.accounts.length)) {
+                try {
+                    if (fs.existsSync(dir)) fs.rmdirSync(dir);
+                } catch (e) {
+                    return leaveResidue(parked, `${dir} is not empty after its accounts removed it (${e.code})`);
+                }
+            }
+        }
+        const { left } = await guard.removeTree(parked, { why: 'system-only' });
+        if (left && left.length) return leaveResidue(parked, `${left.length} entries could not be removed`);
+        return { removed: true };
+    } finally {
+        purging.delete(parked);
+    }
+}
+
+function leaveResidue(parked, why) {
+    const residue = path.join(path.dirname(parked), RESIDUE_PREFIX + hex());
+    fs.renameSync(parked, residue);
+    console.warn(`[Deploy] ${residue}: left for an administrator: ${why}`);
+    return { residue };
+}
+
+/** Takes up the purges a restart cut short. Never a residue. */
+async function resumePurges(tenantPaths, deps) {
+    let names;
+    try { names = fs.readdirSync(sitesDir(tenantPaths)); } catch (_) { return; }
+    for (const name of names) {
+        if (!name.startsWith(PARKED_PREFIX)) continue;
+        try {
+            await purgeParked(path.join(sitesDir(tenantPaths), name), deps);
+        } catch (e) {
+            console.warn(`[Deploy] ${name}: purge failed, taken up again later: ${e.message}`);
+        }
+    }
+}
+
+/** The residues of a tenant, by folder name, for an administrator to look at. */
+function listResidues(tenantPaths) {
+    try {
+        return fs.readdirSync(sitesDir(tenantPaths)).filter((n) => n.startsWith(RESIDUE_PREFIX));
+    } catch (_) {
+        return [];
+    }
 }
 
 /**
@@ -253,6 +402,6 @@ function allTenants(tenantsRootDir, pathsFor) {
 module.exports = {
     PROJECT_ID_RE, HISTORY_LIMIT,
     deployRoot, projectDir, currentDir, dataDir, ensureDataDir,
-    listProjects: readAll, getProject, saveProject, deleteProject, idFor,
+    listProjects: readAll, getProject, saveProject, deleteProject, purgeParked, resumePurges, listResidues, idFor,
     addHistory, skipTicks, tenantsWithProjects, allTenants
 };
