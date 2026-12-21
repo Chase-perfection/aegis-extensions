@@ -63,6 +63,24 @@ usageService.observe = function (ctx, req, res, navigation) {
     done.then(() => answering.delete(done));
 };
 
+/**
+ * The files the static path is still reading. The client has the whole body
+ * once the Content-Length is in, before the server's read stream has closed
+ * its file, and that is true of the health probe in `tick` too. Windows will
+ * not move a folder with a file open in it, so a delete right after waits for
+ * these to close first, as a user's second click would come after them.
+ */
+const reading = new Set();
+const createReadStream = fs.createReadStream;
+fs.createReadStream = function (...args) {
+    const stream = createReadStream.apply(this, args);
+    const closed = new Promise((resolve) => stream.once('close', resolve));
+    reading.add(closed);
+    closed.then(() => reading.delete(closed));
+    return stream;
+};
+const settled = () => Promise.all([...reading]);
+
 function get(port, headers, urlPath) {
     return new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path: urlPath || '/', headers, agent: false }, (res) => {
@@ -155,6 +173,7 @@ test('removing a project forgets its usage; the same id starts from zero', async
     await usageService.tick(deps);
     await get(port, BROWSER);
     await usageService.tick(deps);
+    await settled();
     previews.remove({ slug: 't4', tenantPaths, projectId: 'delta' });
     assert.equal(usageService.usageFor('t4', 'delta'), null);
     assert.equal(usageService.healthFor('t4', 'delta'), null);
@@ -212,6 +231,7 @@ test('a project removed while its tick waits on the probe gets no stats folder b
     const slowDeps = Object.assign({}, deps, { portOf: () => slow.address().port });
     const running = usageService.tick(slowDeps);
     await new Promise((r) => setTimeout(r, 100));
+    await settled();
     previews.remove({ slug: 't8', tenantPaths, projectId: 'theta' });
     await running;
     assert.equal(fs.existsSync(usageStore.statsDir(tenantPaths, 'theta')), false);

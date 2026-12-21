@@ -197,3 +197,143 @@ test('deleteProject removes the record and the files, and only the named one', (
     assert.strictEqual(projectStore.deleteProject(tenantPaths, 'drop'), null,
         'deleting twice must report the second one as absent, not throw');
 });
+
+/*
+ * Deleting a project, once a site account may have written in it.
+ *
+ * The folder is moved out of the way in one call, before the record goes, so a
+ * project made again under the same id starts from an empty folder. Moving a
+ * folder with a file open in it is refused: the project is then kept whole and
+ * the caller is told to try again. What the move parked is removed later, off
+ * the request: the folders a site account wrote, as that account; the rest,
+ * which only SYSTEM writes, by the backend; a folder granted to an account
+ * Deploy does not know is left aside, renamed, for an administrator.
+ */
+
+const SY = 'S-1-5-18';
+const BA = 'S-1-5-32-544';
+const SVC = 'S-1-5-21-9-9-9-500';
+const RUN_A = 'S-1-5-21-1-2-3-1001';
+
+function tenantWith(id) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-delete-'));
+    const tenantPaths = { root: path.join(root, 'tenant') };
+    projectStore.saveProject(tenantPaths, { id, name: id, port: 3081 });
+    const dir = projectStore.projectDir(tenantPaths, id);
+    fs.mkdirSync(path.join(dir, 'current'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'current', 'index.html'), 'x');
+    fs.mkdirSync(path.join(dir, 'data'));
+    fs.writeFileSync(path.join(dir, 'data', 'db.json'), '{}');
+    fs.mkdirSync(path.join(dir, 'run-home', '3200'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'run-home', '3200', 'cache.bin'), 'c');
+    return { root, tenantPaths, dir, sites: path.dirname(dir) };
+}
+
+/** An access-list reader that answers from a table, by folder name. */
+function fakeAcl(explicitByName) {
+    return {
+        SYSTEM_SID: SY, ADMINISTRATORS_SID: BA,
+        serviceSid: () => SVC,
+        daclMatches: () => true,
+        exactDacl: () => { },
+        daclEntries: (dir) => (explicitByName[path.basename(dir)] || []).map((sid) => ({ type: 'A', flags: ['OI', 'CI'], mask: 0x1301bf, sid }))
+            .concat([{ type: 'A', flags: ['OI', 'CI', 'ID'], mask: 0x1f01ff, sid: SY }])
+    };
+}
+
+function purgeDeps(over) {
+    const ran = [];
+    return Object.assign({
+        ran,
+        platform: 'win32',
+        accounts: () => ['run-a'],
+        sidOf: async (a) => (a === 'run-a' ? RUN_A : 'S-1-5-21-1-2-3-9999'),
+        acl: fakeAcl({ data: [RUN_A], 3200: [RUN_A] }),
+        runAs: async ({ account, target }) => {
+            ran.push([account, path.basename(target)]);
+            fs.rmSync(target, { recursive: true, force: true });
+        }
+    }, over || {});
+}
+
+test('deleting moves the project folder aside at once, then forgets the record', () => {
+    const { tenantPaths, dir, sites } = tenantWith('drop');
+    let parked = null;
+    const removed = projectStore.deleteProject(tenantPaths, 'drop', { purge: (p) => { parked = p; } });
+    assert.strictEqual(removed.id, 'drop');
+    assert.strictEqual(fs.existsSync(dir), false, 'the name is not free');
+    assert.match(path.basename(parked), /^\.deleted-[0-9a-f]{32}$/);
+    assert.strictEqual(path.dirname(parked), sites);
+    assert.ok(fs.existsSync(path.join(parked, 'data', 'db.json')), 'the parked folder was not the project');
+    assert.deepStrictEqual(projectStore.listProjects(tenantPaths), []);
+});
+
+test('a project with a file held open is kept whole and the delete answers project_busy', { skip: process.platform !== 'win32' && 'a held file blocks a rename on Windows only' }, (t) => {
+    const { tenantPaths, dir } = tenantWith('held');
+    const fd = fs.openSync(path.join(dir, 'current', 'index.html'), 'r');
+    t.after(() => { try { fs.closeSync(fd); } catch (_) { } });
+    let purged = false;
+    assert.throws(() => projectStore.deleteProject(tenantPaths, 'held', { purge: () => { purged = true; } }),
+        (e) => e.code === 'project_busy' && e.status === 409);
+    assert.deepStrictEqual(projectStore.listProjects(tenantPaths).map((p) => p.id), ['held']);
+    assert.ok(fs.existsSync(path.join(dir, 'data', 'db.json')));
+    assert.strictEqual(purged, false);
+    fs.closeSync(fd);
+    assert.strictEqual(projectStore.deleteProject(tenantPaths, 'held', { purge: () => { } }).id, 'held', 'the retry was refused');
+});
+
+test('a parked project: what the site account wrote is removed as that account, the rest by the backend', async () => {
+    const { tenantPaths, sites } = tenantWith('gone');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'gone', { purge: (p) => { parked = p; } });
+    const deps = purgeDeps();
+    const r = await projectStore.purgeParked(parked, deps);
+    assert.deepStrictEqual(deps.ran.sort(), [['run-a', '3200'], ['run-a', 'data']]);
+    assert.strictEqual(fs.existsSync(parked), false);
+    assert.deepStrictEqual(r, { removed: true });
+    assert.deepStrictEqual(fs.readdirSync(sites), []);
+});
+
+test('nothing parked is touched before the project processes have exited', async () => {
+    const { tenantPaths } = tenantWith('slow');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'slow', { purge: (p) => { parked = p; } });
+    let release;
+    const stopped = new Promise((r) => { release = r; });
+    const deps = purgeDeps({ stopped });
+    const purging = projectStore.purgeParked(parked, deps);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepStrictEqual(deps.ran, []);
+    assert.ok(fs.existsSync(path.join(parked, 'data', 'db.json')));
+    release({ timedOut: false });
+    await purging;
+    assert.strictEqual(fs.existsSync(parked), false);
+});
+
+test('a folder granted to an account Deploy does not know is left aside as a residue, untouched', async () => {
+    const { tenantPaths, sites } = tenantWith('odd');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'odd', { purge: (p) => { parked = p; } });
+    const deps = purgeDeps({ acl: fakeAcl({ data: [RUN_A, 'S-1-5-21-7-7-7-1234'], 3200: [RUN_A] }) });
+    const r = await projectStore.purgeParked(parked, deps);
+    assert.deepStrictEqual(deps.ran, []);
+    assert.match(path.basename(r.residue), /^\.residue-[0-9a-f]{32}$/);
+    assert.ok(fs.existsSync(path.join(r.residue, 'data', 'db.json')));
+    assert.deepStrictEqual(projectStore.listResidues(tenantPaths), [path.basename(r.residue)]);
+    assert.deepStrictEqual(fs.readdirSync(sites).filter((n) => n.startsWith('.deleted-')), []);
+});
+
+test('a purge cut short by a restart is taken up again; a residue is left alone', async () => {
+    const { tenantPaths, sites } = tenantWith('again');
+    projectStore.deleteProject(tenantPaths, 'again', { purge: () => { } });
+    fs.mkdirSync(path.join(sites, '.residue-' + 'a'.repeat(32)));
+    const deps = purgeDeps();
+    await projectStore.resumePurges(tenantPaths, deps);
+    assert.deepStrictEqual(fs.readdirSync(sites), ['.residue-' + 'a'.repeat(32)]);
+    assert.deepStrictEqual(deps.ran.length, 2);
+});
+
+test('a parked folder or a residue is never read as a project', () => {
+    assert.strictEqual(PROJECT_ID_RE.test('.deleted-' + 'a'.repeat(32)), false);
+    assert.strictEqual(PROJECT_ID_RE.test('.residue-' + 'a'.repeat(32)), false);
+});
