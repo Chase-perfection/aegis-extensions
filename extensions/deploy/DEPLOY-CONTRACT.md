@@ -1329,9 +1329,29 @@ read.
 
 Refused, whether or not the file exists: a relative path, a drive-relative path
 (`C:x.pem`), a `\\?\` or `\\.\` path, an alternate data stream, a device name,
-a path that reaches another tenant or the sites folders through a junction or a
-symbolic link, and a file with more than one hard link. Copy a file that has
-several names. A second name for a file of the same tenant is refused as well.
+a folder or file name that ends with a dot or a space (Windows drops them in
+one form of a path and keeps them in the other), a path that reaches another
+tenant or the sites folders through a junction or a symbolic link, a path that
+is itself a link leading nowhere, and a file with more than one hard link. Copy
+a file that has several names. A second name for a file of the same tenant is
+refused as well.
+
+The data root grants every local account read access, and a file copied into
+the tenant folder inherits it. So once the key named has passed every check, and
+before it is read, the service restricts it as it restricts a key it generates:
+inheritance cut, only SYSTEM and the service account left. That happens on
+`POST .../tls` with `enabled: true`, on `enabled: false` when the key file is
+there, and when the protection route switches a stored pair of the operator's
+on. A file refused for its place is never touched. After this an administrator
+who is not the file's owner has to grant themselves access again, or take
+ownership, to read or rewrite it. A renewal that writes a new file is
+restricted when HTTPS is saved again. At start, a protected site whose stored
+key of the operator's cannot be restricted stays stopped, in clear as in TLS.
+
+A pair Aegis generates is written under fresh names and renamed over the old
+ones, so a hard link someone made to the old files keeps the old files only.
+Saving HTTPS with both fields empty drops a generated pair that has gained a
+second name, and makes a new one.
 
 | Code | Status | Meaning | What the administrator does |
 |---|---|---|---|
@@ -1339,10 +1359,13 @@ several names. A second name for a file of the same tenant is refused as well.
 | `cert_path_outside_tenant`, `key_path_outside_tenant` | 400 | The file is outside the tenant folder, under `deploy\sites\`, or has several hard links | Copy the file into the tenant folder, outside `deploy\sites\`, and name the copy |
 | `tls_cert_unreadable` | 400 | The file is missing, is not a file, or is too large | Check that both files exist at the paths given, then save again. When the site was running, it is stopped until a readable pair is named |
 | `tls_path_outside_tenant` | 400 | The pair Aegis generated for the site is no longer inside the tenant folder, or has several hard links | Save HTTPS again with both fields empty to have a new pair made, or name a pair that is inside the folder |
+| `tls_key_protect_failed` | 400 | The key named could not be restricted to the service. Nothing is saved. Also answered by `POST .../auth` when it switches a stored pair on | Check that the service account can change the permissions of the key file (owner, or an ACL that lets it), then save again |
 
 With `enabled: false`, a path that is refused for its place is refused the same
-way, and a file that is only missing is accepted: nothing reads it while TLS is
-off, and turning TLS on checks it again.
+way, and a file that is only missing is accepted: no site uses it while TLS is
+off, and turning TLS on checks it again. A key that is there is opened, checked
+and restricted as with `enabled: true`, so a key with several hard links is
+refused here too.
 
 A site whose recorded pair is outside the tenant folder does not start. The
 other sites of the tenant start as usual, and the log carries one line with the

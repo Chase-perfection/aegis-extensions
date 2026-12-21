@@ -16,6 +16,17 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   answers `400 tls_path_outside_tenant`.
 - Each file is read once, by the service, through the handle it checked. A
   file over 1 MiB is not read.
+- The key an operator names is restricted to the service when it is saved, as
+  a generated key is: a copy in the tenant folder otherwise inherits read
+  access for every local account. A key that cannot be restricted is refused
+  with `400 tls_key_protect_failed`, on `POST .../tls` and on `POST .../auth`
+  when it switches a stored pair on.
+- A generated pair is written under fresh names and renamed into place, so a
+  hard link to the old files does not reach the new ones, and saving HTTPS with
+  both fields empty replaces a generated pair that has a second name.
+- A folder or file name ending with a dot or a space is refused as malformed,
+  and a path that is itself a link leading nowhere is refused as outside the
+  tenant.
 
 - A member who is not an administrator sees each site and its state, and
   none of its configuration: `GET /api/deploy/projects` gives them an allow
