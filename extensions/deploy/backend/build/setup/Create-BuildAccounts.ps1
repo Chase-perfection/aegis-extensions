@@ -136,6 +136,7 @@ IdentityNotMappedException at AddAccessRule, after the account exists.
 #>
 $SystemSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
 $AdministratorsSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+$OwnerRightsSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-3-4')
 
 <#
 Adds the account to the two deny-logon rights, keeping whoever is already
@@ -317,11 +318,22 @@ foreach ($name in $AccountNames) {
     # one, and the inherited ones go with the protection flag above anyway.
     $acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
         ForEach-Object { $acl.RemoveAccessRule($_) } | Out-Null
-    foreach ($grantee in @($sid, $SystemSid, $AdministratorsSid)) {
+    foreach ($grantee in @($SystemSid, $AdministratorsSid)) {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
             $grantee, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $acl.AddAccessRule($rule)
     }
+    # Modify and not full control: the account writes its files and cannot
+    # change the access list of its folders. OWNER RIGHTS takes away the
+    # access-list right an owner has on what it creates, so a build cannot
+    # open a file it made to another account either. The backend sets the
+    # same list before each build (keyAcl.exactDacl).
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $sid, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $OwnerRightsSid, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
     Set-Acl $workspace $acl
     Write-Host "Scoped $workspace to $name (+ SYSTEM, Administrators) only"
 

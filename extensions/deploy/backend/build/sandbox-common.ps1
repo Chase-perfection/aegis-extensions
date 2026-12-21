@@ -65,7 +65,12 @@ function Get-SandboxEnvironment {
         $roaming = Join-Path $HomeDir 'AppData\Roaming'
         $local = Join-Path $HomeDir 'AppData\Local'
         $temp = Join-Path $HomeDir 'Temp'
-        foreach ($dir in $roaming, $local, $temp) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        # Not made here: this script runs as the backend's account, and the
+        # home is a folder the sandbox account writes, so a folder made by
+        # path would go through a link the account left in its place. The
+        # backend makes them in a new home before the account has a right on
+        # it; one the application deleted is made again by the account itself,
+        # at the head of its own command line (Format-SandboxCommandLine).
         $qualifier = Split-Path $HomeDir -Qualifier
         $environment['USERPROFILE'] = $HomeDir
         $environment['HOMEDRIVE'] = $qualifier
@@ -80,6 +85,29 @@ function Get-SandboxEnvironment {
         foreach ($name in $ProjectEnv.Keys) { $environment[$name] = $ProjectEnv[$name] }
     }
     return $environment
+}
+
+<#
+The command line a sandboxed command starts with: cmd.exe from System32, /d so
+no AutoRun runs first, and /s so cmd strips exactly the outer pair of quotes and
+runs what is inside as typed (`npm ci && npm run build` stays one line).
+
+-WithProfile puts in front of the command what makes the profile folders the
+application may have deleted, made by the account itself under its own token:
+nothing it could not make alone. Each test is in parentheses, or the body of an
+`if` would run to the end of the line, `&` included, and an existing %TEMP% (the
+usual case) would skip the command and exit 0. `if not exist` runs `md` only
+for a missing folder, so ERRORLEVEL is never set by an `md` on one that exists,
+and the trailing backslash tests for a folder, not a file of that name.
+#>
+function Format-SandboxCommandLine {
+    param([Parameter(Mandatory)][string]$Command, [switch]$WithProfile)
+    $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+    $line = $Command
+    if ($WithProfile) {
+        $line = '(if not exist "%TEMP%\" md "%TEMP%") & (if not exist "%APPDATA%\" md "%APPDATA%") & (if not exist "%LOCALAPPDATA%\" md "%LOCALAPPDATA%") & ' + $Command
+    }
+    return "`"$cmdExe`" /d /s /c `"$line`""
 }
 
 # Reads the project's variables from AEGIS_BUILD_ENV_JSON, then removes it from
