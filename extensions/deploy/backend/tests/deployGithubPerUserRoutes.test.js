@@ -236,6 +236,42 @@ test('the status is the signed-in user\'s own connection, and names the legacy A
     assert.ok(!JSON.stringify(b.body).includes('PRIVATE KEY'));
 });
 
+// The status names the server's network interfaces and the state of its build
+// accounts: host facts, for whoever administers the tenant.
+test('a member of the tenant is refused the status the way the other admin routes refuse them', async () => {
+    const status = await call('GET /api/deploy/status', request('t-status-m', 'm'));
+    const probe = await call('POST /api/deploy/sandbox/probe', request('t-status-m', 'm'));
+    assert.strictEqual(probe.status, 403);
+    assert.deepStrictEqual(status, probe);
+    assert.ok(!JSON.stringify(status.body).includes('interfaces'));
+});
+
+test('an administrator of the same tenant still gets the whole status', async () => {
+    const res = await call('GET /api/deploy/status', request('t-status-m', 'a'));
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.success, true);
+    assert.deepStrictEqual(Object.keys(res.body).sort(), [
+        'capabilities', 'detection', 'enabled', 'github', 'legacyGitHub', 'network',
+        'publicBaseUrl', 'sandbox', 'success', 'webhookUrl'
+    ]);
+    assert.deepStrictEqual(Object.keys(res.body.network).sort(),
+        ['interfaces', 'managed', 'pinned', 'scope', 'supported']);
+    assert.ok(Array.isArray(res.body.sandbox));
+    assert.strictEqual(res.body.enabled, true);
+});
+
+test('with Deploy switched off, an administrator still reads the status that says so', async () => {
+    const saved = process.env.AEGIS_DEPLOY_ENABLED;
+    process.env.AEGIS_DEPLOY_ENABLED = '0';
+    try {
+        const res = await call('GET /api/deploy/status', request('t-status-m', 'a'));
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(res.body.enabled, false);
+    } finally {
+        process.env.AEGIS_DEPLOY_ENABLED = saved;
+    }
+});
+
 test('registering by hand and disconnecting touch only the signed-in user\'s App', async () => {
     machineStore.saveUserGitHubApp('t-own', '12', { appId: '111', privateKey: KEY });
 

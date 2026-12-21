@@ -922,3 +922,42 @@ test('declining the confirmation opens nothing and sends nothing more', async ()
     await close();
   }
 });
+
+// The status is for administrators: a member is refused it, and still gets the
+// projects they may read, with no error over the page.
+test('a member refused the status still sees the projects and no error', async () => {
+  const { page, close } = await openPage(browser, server.url + '/pages/deploy.html',
+    Object.assign(stubs([PROJECT]), {
+      '/auth/me': { success: true, loggedIn: true, role: 'member', user: { email: 'tester@example.com', role: 'member' } },
+      '/api/deploy/status': { $status: 403, success: false, error: 'forbidden' }
+    }));
+  try {
+    await page.waitForSelector('#deploy-projects .dep-card', { timeout: 5000 });
+    assert.strictEqual(await page.$eval('#deploy-error', (n) => n.hidden), true,
+      'a refusal the member cannot act on is shown as a failure');
+    assert.strictEqual(await page.$eval('#deploy-connect', (n) => n.hidden), true,
+      'a member is offered a GitHub connection only an administrator can make');
+  } finally {
+    await close();
+  }
+});
+
+// The reachability block is drawn from the status. Without it, a member must
+// not read that sites answer on this machine only: nobody checked.
+test('a member refused the status is told nothing about the server network', async () => {
+  const { page, close } = await openPage(browser, server.url + '/pages/deploy.html#domains',
+    Object.assign(stubs([PROJECT]), {
+      '/auth/me': { success: true, loggedIn: true, role: 'member', user: { email: 'tester@example.com', role: 'member' } },
+      '/api/deploy/status': { $status: 403, success: false, error: 'forbidden' }
+    }));
+  try {
+    await page.waitForFunction(function () {
+      return /site-a|Site A/.test(document.getElementById('deploy-domains-pane').textContent);
+    }, { timeout: 5000 });
+    assert.strictEqual(await page.$('#deploy-domains-pane .dep-net'), null,
+      'a member reads a firewall state nobody read for them');
+    assert.strictEqual(await page.$eval('#deploy-error', (n) => n.hidden), true);
+  } finally {
+    await close();
+  }
+});
