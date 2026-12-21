@@ -22,7 +22,7 @@ function tmpTenant() {
 }
 
 // keyAcl calls icacls; the unit tests only check the hook is called.
-const opts = (extra) => Object.assign({ protectKey: () => { } }, extra);
+const opts = (extra) => Object.assign({ protectKey: () => { }, protectDir: () => { } }, extra);
 
 function get(port, ca, servername) {
     return new Promise((resolve, reject) => {
@@ -167,11 +167,12 @@ test('a protected site with no TLS gets a certificate signed by the tenant autho
     assert.strictEqual(project.tls.generated, true);
     assert.ok(project.tls.certFile.startsWith(ssc.certsDir(tp)));
     assert.strictEqual(protectedFiles.length, 2, 'authority key and site key');
-    // Restricted under its fresh name, before it is renamed into place: the
-    // key never exists under its own name with the folder's ACL.
+    // Restricted in a work folder beside the certificates, before it is renamed
+    // into place: the key never exists under the folder's own ACL.
     const keyDir = path.dirname(project.tls.keyFile);
-    assert.ok(protectedFiles.some((f) => path.dirname(f) === keyDir && path.basename(f).startsWith('.site-a.key.')),
-        JSON.stringify(protectedFiles));
+    assert.ok(protectedFiles.some((f) => path.dirname(path.dirname(f)) === keyDir
+        && path.basename(path.dirname(f)).startsWith('.keywork-')
+        && path.basename(f).startsWith('.site-a.key.')), JSON.stringify(protectedFiles));
     assert.strictEqual(saved.length, 1);
     const leaf = new crypto.X509Certificate(fs.readFileSync(project.tls.certFile));
     assert.ok(leaf.verify(new crypto.X509Certificate(ssc.caCertificate(tp)).publicKey));
@@ -368,16 +369,6 @@ test('a pair marked generated but not where Aegis writes one is refused, not mad
     assert.strictEqual(fs.readFileSync(keyFile, 'utf8'), own.key, 'nothing written over it');
 });
 
-test('a key is restricted while its file is still empty, before any byte of it is written', () => {
-    const tp = tmpTenant();
-    const sizes = [];
-    const project = { id: 'site-m' };
-    ssc.ensureFor(tp, project, { want: true, protectKey: (f) => sizes.push(fs.statSync(f).size) });
-    assert.deepStrictEqual(sizes, [0, 0], 'the authority key and the site key');
-    assert.match(fs.readFileSync(project.tls.keyFile, 'utf8'), /PRIVATE KEY/);
-    assert.match(fs.readFileSync(path.join(ssc.certsDir(tp), 'ca', 'ca.key'), 'utf8'), /PRIVATE KEY/);
-});
-
 test('a pair that cannot be put in place whole is left as it was', (t) => {
     const tp = tmpTenant();
     const first = { id: 'site-n' };
@@ -405,4 +396,66 @@ test('a pair that cannot be put in place whole is left as it was', (t) => {
     assert.strictEqual(fs.readFileSync(certFile, 'utf8'), oldCert, 'the old certificate is in place');
     assert.strictEqual(fs.readFileSync(keyFile, 'utf8'), oldKey, 'the old key is in place');
     assert.deepStrictEqual(fs.readdirSync(path.dirname(keyFile)).filter((n) => n.startsWith('.')), [], 'nothing left behind');
+});
+
+/**
+ * Every key file is born in a work folder that was restricted while it was
+ * still empty, and reaches its name by a rename. Windows checks access when a
+ * handle is opened, so a file that ever existed with the folder's ACL could be
+ * held open by anyone it let in, and read once the key is written.
+ */
+function watchKeyWrites(t) {
+    const events = [];
+    const realWrite = fs.writeFileSync;
+    const realOpen = fs.openSync;
+    const isKey = (p) => typeof p === 'string' && /\.key(\.|$)/.test(path.basename(p));
+    fs.writeFileSync = (p, ...rest) => {
+        if (isKey(p) && !fs.existsSync(p)) events.push(['create', p]);
+        return realWrite(p, ...rest);
+    };
+    fs.openSync = (p, ...rest) => {
+        if (isKey(p) && !fs.existsSync(p)) events.push(['create', p]);
+        return realOpen(p, ...rest);
+    };
+    t.after(() => { fs.writeFileSync = realWrite; fs.openSync = realOpen; });
+    const hooks = {
+        protectDir: (d) => events.push(['dir', d, fs.readdirSync(d).length]),
+        protectKey: (k) => events.push(['key', k])
+    };
+    return { events, hooks };
+}
+
+test('a key file is only ever created in a work folder restricted while it was empty', (t) => {
+    const tp = tmpTenant();
+    const { events, hooks } = watchKeyWrites(t);
+    const project = { id: 'site-o' };
+    ssc.ensureFor(tp, project, Object.assign({ want: true }, hooks));
+
+    const creates = events.filter((e) => e[0] === 'create');
+    assert.ok(creates.length >= 2, `the authority key and the site key: ${JSON.stringify(events)}`);
+    for (const [, file] of creates) {
+        const at = events.findIndex((e) => e[0] === 'create' && e[1] === file);
+        const dir = events.findIndex((e) => e[0] === 'dir' && e[1] === path.dirname(file));
+        assert.ok(dir !== -1 && dir < at, `${path.basename(file)} is created in a folder restricted before it: ${JSON.stringify(events)}`);
+        assert.strictEqual(events[dir][2], 0, 'the folder was empty when it was restricted');
+        assert.notStrictEqual(path.dirname(file), ssc.certsDir(tp), 'never straight in the certificates folder');
+        assert.notStrictEqual(path.dirname(file), path.join(ssc.certsDir(tp), 'ca'));
+    }
+    assert.match(fs.readFileSync(project.tls.keyFile, 'utf8'), /PRIVATE KEY/);
+    assert.match(fs.readFileSync(path.join(ssc.certsDir(tp), 'ca', 'ca.key'), 'utf8'), /PRIVATE KEY/);
+    for (const d of [ssc.certsDir(tp), path.join(ssc.certsDir(tp), 'ca')]) {
+        assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.startsWith('.')), [], `no work folder left in ${d}`);
+    }
+});
+
+test('a work folder that cannot be restricted stops the key before it is written', () => {
+    const tp = tmpTenant();
+    const project = { id: 'site-p' };
+    assert.throws(() => ssc.ensureFor(tp, project, {
+        want: true, protectKey: () => { }, protectDir: () => { throw new Error('acl'); }
+    }), /acl/);
+    assert.strictEqual(project.tls, undefined);
+    const left = fs.existsSync(ssc.certsDir(tp)) ? fs.readdirSync(ssc.certsDir(tp), { recursive: true }) : [];
+    assert.ok(!left.some((n) => /\.key/.test(String(n))), `no key file left: ${left}`);
+    assert.ok(!left.some((n) => String(n).split(/[\\/]/).some((c) => c.startsWith('.'))), `no work folder left: ${left}`);
 });
