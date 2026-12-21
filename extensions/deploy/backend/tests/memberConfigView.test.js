@@ -344,9 +344,9 @@ test('an administrator of another tenant reads nothing of this one', async () =>
 });
 
 // The reads a member keeps. Every other route `register` mounts is refused to
-// them, so a route added later without a role check turns this red.
+// them, so a route added later without a role check turns this red. The status
+// is not one of them: it names the server's interfaces and build accounts.
 const MEMBER_READS = [
-    'GET /api/deploy/status',
     'GET /api/deploy/github/branches',
     'GET /api/deploy/projects',
     'GET /api/deploy/projects/:id/stats',
