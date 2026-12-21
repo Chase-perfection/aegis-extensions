@@ -14,13 +14,24 @@
  * again: one broken account used to fail every build that landed on it, and
  * blame the project for it. sandboxProbe.js is what brings it back.
  */
-function createPool(slots) {
-    const free = slots.slice();
+function createPool(slots, { shared = [] } = {}) {
+    /**
+     * Slots also listed as site accounts. Out of service for good: a build
+     * walks and empties its account's folders once that account has no
+     * process left, and a site running as the same account is a process that
+     * never goes. No check brings them back; the lists have to change.
+     */
+    const excluded = new Set(shared.filter((a) => slots.includes(a)));
+    const free = slots.filter((a) => !excluded.has(a));
     const waiters = [];
     /** account -> { reason, at }: slots Windows refused to start a process as. */
     const quarantined = new Map();
     /** account -> { ok, error, at }: the last thing known about each slot. */
     const checked = new Map();
+    for (const account of excluded) {
+        quarantined.set(account, { reason: SHARED_REASON, at: Date.now() });
+        checked.set(account, { ok: false, error: SHARED_REASON, at: Date.now() });
+    }
 
     function unavailable() {
         const why = [...quarantined].map(([a, q]) => `${a}: ${q.reason}`).join('; ');
@@ -63,6 +74,7 @@ function createPool(slots) {
      * waiting will ever be served, so they are refused now rather than hung.
      */
     function quarantine(account, reason) {
+        if (excluded.has(account)) return;
         const i = free.indexOf(account);
         if (i !== -1) free.splice(i, 1);
         quarantined.set(account, { reason, at: Date.now() });
@@ -75,6 +87,7 @@ function createPool(slots) {
 
     /** Puts a slot back in service, once a check proves it starts. */
     function restore(account) {
+        if (excluded.has(account)) return;
         checked.set(account, { ok: true, error: null, at: Date.now() });
         if (!quarantined.delete(account)) return;
         release(account);
@@ -90,14 +103,27 @@ function createPool(slots) {
 
     function freeCount() { return free.length; }
     function waitingCount() { return waiters.length; }
+    function isExcluded(account) { return excluded.has(account); }
 
-    return { borrow, release, quarantine, restore, health, freeCount, waitingCount, size: slots.length, slots: slots.slice() };
+    return { borrow, release, quarantine, restore, health, freeCount, waitingCount, isExcluded, size: slots.length, slots: slots.slice() };
+}
+
+const SHARED_REASON = 'listed as both a site account and a build account: its builds are refused';
+
+function names(value) {
+    return String(value || '').split(',').map((s) => s.trim()).filter(Boolean);
 }
 
 /** The process-wide pool, sized from AEGIS_BUILD_ACCOUNTS (comma-separated account names, set up by Create-BuildAccounts.ps1). */
-const DEFAULT_SLOTS = (process.env.AEGIS_BUILD_ACCOUNTS || 'aegis-build-01,aegis-build-02,aegis-build-03')
-    .split(',').map((s) => s.trim()).filter(Boolean);
+const DEFAULT_SLOTS = names(process.env.AEGIS_BUILD_ACCOUNTS || 'aegis-build-01,aegis-build-02,aegis-build-03');
 
-const defaultPool = createPool(DEFAULT_SLOTS);
+/**
+ * Read here and not from runtime.js, which requires far more than a list: the
+ * same variable, split the same way (runtime.accounts).
+ */
+const SHARED = names(process.env.AEGIS_RUNTIME_ACCOUNTS).filter((a) => DEFAULT_SLOTS.includes(a));
+for (const account of SHARED) console.warn(`[Deploy] build account ${account} is ${SHARED_REASON}`);
 
-module.exports = { createPool, defaultPool };
+const defaultPool = createPool(DEFAULT_SLOTS, { shared: SHARED });
+
+module.exports = { createPool, defaultPool, SHARED_REASON };

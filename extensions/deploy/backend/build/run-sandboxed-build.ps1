@@ -25,7 +25,12 @@ param(
     # The build account's profile for this build: npm's cache, temp files.
     # Beside the workspace and never inside it, so a site served from `.` does
     # not publish it. Empty for the probe, which runs `exit 0` and needs none.
-    [string]$HomeDir = ''
+    [string]$HomeDir = '',
+    # Where the install and build output go: a folder only the backend can
+    # open (deploy-build\<account>.logs), never the workspace, which the
+    # account writes and a site served from `.` would publish.
+    [Parameter(Mandatory)][string]$InstallLog,
+    [Parameter(Mandatory)][string]$BuildLog
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,11 +155,10 @@ function Invoke-Capped {
     param([string]$Command, [string]$LogFile)
     if (-not $Command) { return }
 
-    # /s: cmd strips exactly the outer pair of quotes and runs what is inside
-    # as typed, so `npm ci && npm run build` stays one command line. The output
-    # goes to $LogFile as the process's own handle, not through a redirect.
-    $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
-    $commandLine = "`"$cmdExe`" /d /s /c `"$Command`""
+    # The output goes to $LogFile as the process's own handle, not through a
+    # redirect. With a home, the account first makes the profile folders the
+    # previous command may have deleted (sandbox-common.ps1).
+    $commandLine = Format-SandboxCommandLine -Command $Command -WithProfile:([bool]$HomeDir)
 
     $environment = Get-BuildEnvironment
 
@@ -173,8 +177,8 @@ function Invoke-Capped {
 }
 
 try {
-    Invoke-Capped -Command $InstallCmd -LogFile (Join-Path $WorkspaceDir 'install.log')
-    Invoke-Capped -Command $BuildCmd -LogFile (Join-Path $WorkspaceDir 'build.log')
+    Invoke-Capped -Command $InstallCmd -LogFile $InstallLog
+    Invoke-Capped -Command $BuildCmd -LogFile $BuildLog
     Write-Output 'OK'
 } finally {
     [AegisBuild.JobObject]::TerminateJobObject($job, 0) | Out-Null

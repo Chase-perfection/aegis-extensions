@@ -1,9 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { assertNoSymlinks } = require('./symlinkGuard');
+const { assertNoSymlinks, removeTree, makeSystemDir } = require('./symlinkGuard');
+const keyAcl = require('../keyAcl');
 const { applyAutofixes } = require('./autofix');
 const hostTools = require('./hostTools');
 const { discard } = require('../discard');
@@ -17,8 +18,8 @@ const SILENT = { stage() { }, log() { } };
 /**
  * Streams the sandbox's two log files to the console while the build runs.
  *
- * The sandbox redirects each command to its own file (`cmd /c "..." > install.log`
- * in run-sandboxed-build.ps1) rather than to stdout, and it does that on
+ * The sandbox sends each command's output to its own file (the process's own
+ * handle, opened by run-sandboxed-build.ps1) rather than to stdout, and it does that on
  * purpose: the launcher passes no shell and the redirect is what keeps the
  * command's output away from the pwsh process's own. So there is no stream to
  * attach to, and the honest way to watch a build is to read the files as they
@@ -32,10 +33,10 @@ const SILENT = { stage() { }, log() { } };
  * reports a growing file inconsistently across volumes and network shares, and
  * a 400 ms read of a local log costs nothing next to the build it is watching.
  */
-function tailLogs({ workspace, installCmd, buildCmd, report }) {
+function tailLogs({ installLog, buildLog, installCmd, buildCmd, report }) {
     const files = [
-        { stage: 'install', cmd: installCmd, path: path.join(workspace, 'install.log') },
-        { stage: 'build', cmd: buildCmd, path: path.join(workspace, 'build.log') }
+        { stage: 'install', cmd: installCmd, path: installLog },
+        { stage: 'build', cmd: buildCmd, path: buildLog }
     ].filter((f) => f.cmd);
 
     const offsets = new Map();
@@ -187,15 +188,26 @@ function emptyHome(homeDir) {
     emptyDir(path.join(homeDir, 'AppData', 'Local', 'pip'), ['Cache'], parkIn);
 }
 
+/** OWNER RIGHTS: what the owner of an entry may do, in place of everything. */
+const OWNER_RIGHTS_SID = 'S-1-3-4';
+
 /**
- * Gives the workspace the ACL Create-BuildAccounts.ps1 set: the build account,
- * SYSTEM and Administrators, nothing inherited. On every build, the way
- * runtime.js grants its folders on every start, so a folder that was replaced,
- * restored or made by hand is repaired instead of failing the build. Runs on
- * the empty folder, so what is copied in next inherits it.
+ * Gives a build account's workspace or profile exactly the list
+ * Create-BuildAccounts.ps1 sets: SYSTEM and Administrators full control, the
+ * account Modify, OWNER RIGHTS Modify, nothing inherited, nothing else.
  *
- * Principals by SID: the hosts are French Windows, and "Administrators" does
- * not resolve there.
+ * Modify and not full control: with full control the account could add an
+ * entry of its own (Everyone, say) that the next build, of another tenant,
+ * inherits, and a `/grant:r` never removes. OWNER RIGHTS takes away the
+ * access-list right an owner has on what it creates, so a cache file the
+ * account made cannot be opened to anyone either. The whole list is read and
+ * replaced by SID (keyAcl.exactDacl); the hosts are localised.
+ *
+ * Only when the list is not already that. `beforeReplace` runs first, then:
+ * the caller empties the folder there, so the list is set on an empty folder
+ * and reaches nothing a link in it points at. The account is borrowed and no
+ * process of it runs (the launcher settles after pwsh exits). A list that is
+ * exact means the account could not have changed it, and the folder is kept.
  *
  * Then the account gets to cross the folders above the workspace, up to the
  * data root, which grants local accounts nothing (ancestorAcl.js). Here and
@@ -203,17 +215,30 @@ function emptyHome(homeDir) {
  * the script, and an update of Aegis that rewrites the root is repaired by the
  * next build or probe.
  *
- * `deps` is for the tests: the icacls runner, the traverse and the platform.
+ * `deps` is for the tests: the ACL functions, the SID lookup, the traverse,
+ * the platform, and principals added to the list (the user running a test).
  */
 async function scopeWorkspace(dir, account, {
-    run = (args) => execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' }),
+    beforeReplace,
+    acl = keyAcl,
+    sidOf = ancestorAcl.accountSid,
     traverse = ancestorAcl.grantTraverse,
+    principals = [],
     platform = process.platform
 } = {}) {
     if (platform !== 'win32') return;
     try {
-        run([dir, '/inheritance:r',
-            '/grant:r', `${account}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q']);
+        const entries = [
+            { sid: keyAcl.SYSTEM_SID, rights: 'F' },
+            { sid: keyAcl.ADMINISTRATORS_SID, rights: 'F' },
+            ...principals,
+            { sid: await sidOf(account), rights: 'M' },
+            { sid: OWNER_RIGHTS_SID, rights: 'M' }
+        ];
+        if (!acl.daclMatches(dir, entries)) {
+            if (beforeReplace) await beforeReplace();
+            acl.exactDacl(dir, entries);
+        }
         await traverse([dir], account);
     } catch (e) {
         throw Object.assign(
@@ -289,8 +314,24 @@ function firstLine(text) {
     return String(text || '').replace(/^[^:\n]*\.ps1:\s*/, '').split(/\r?\n/).find((l) => l.trim()) || 'unknown error';
 }
 
+/**
+ * The logs of one build: a pair of fresh names in `<account>.logs` beside the
+ * workspace, a folder only SYSTEM and Administrators open. Never in the
+ * workspace, which the account writes (a link there would send SYSTEM's log
+ * reader anywhere) and which a site served from `.` publishes. Whatever an
+ * earlier build left there (a crash) is removed first, so the console never
+ * shows a line of another build, of another tenant maybe.
+ */
+async function openLogs(workspaceRoot, account) {
+    const dir = makeSystemDir(path.join(workspaceRoot, `${account}.logs`));
+    for (const entry of fs.readdirSync(dir)) await removeTree(path.join(dir, entry), { why: 'system-only' });
+    const id = crypto.randomBytes(16).toString('hex');
+    return { installLog: path.join(dir, `${id}-install.log`), buildLog: path.join(dir, `${id}-build.log`) };
+}
+
 async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd, outputDir, timeoutMs, runLauncher, signal, buildEnv, scopeWorkspace }, say) {
     let stopTail = null;
+    let logs = null;
     try {
         const workspace = path.join(workspaceRoot, account);
         // Wiped first, not after: a crash mid-build leaves a dirty folder
@@ -302,6 +343,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // ("Access is denied") on every build after the first.
         emptyDir(workspace);
         if (scopeWorkspace) await scopeWorkspace(workspace, account);
+        logs = await openLogs(workspaceRoot, account);
         // Asynchronous: a repository that commits its dependencies is as many
         // files as a build, and a synchronous copy holds the backend for it.
         await fs.promises.cp(staging, workspace, { recursive: true });
@@ -309,10 +351,21 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // The account's profile for this build (npm's cache, temp files).
         // A sibling of the workspace, not a subfolder: a site served from `.`
         // would publish it. Emptied each build like the workspace, except the
-        // package caches (`emptyHome`).
+        // package caches (`emptyHome`), unless its list is not the one it was
+        // given: then the account may have opened what it holds to another,
+        // and it is emptied whole, caches included, before the list is set.
+        // Once, on the first build after an update, since the account cannot
+        // change that list any more.
         const homeDir = `${workspace}.home`;
         emptyHome(homeDir);
-        if (scopeWorkspace) await scopeWorkspace(homeDir, account);
+        if (scopeWorkspace) {
+            await scopeWorkspace(homeDir, account, {
+                beforeReplace: async () => {
+                    say.log(`the profile of build account ${account} is emptied once, package caches included\n`);
+                    for (const name of fs.readdirSync(homeDir)) await removeTree(path.join(homeDir, name), { why: 'job-ended' });
+                }
+            });
+        }
 
         // On the copy, never on the clone: a dependency this build has no use
         // for is dropped here rather than downloaded again on every deployment.
@@ -324,9 +377,12 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // this build produced from one that was committed beside it.
         const before = snapshotOutputs(workspace);
 
-        stopTail = tailLogs({ workspace, installCmd, buildCmd, report: say });
+        stopTail = tailLogs({ installLog: logs.installLog, buildLog: logs.buildLog, installCmd, buildCmd, report: say });
         try {
-            await runLauncher({ workspace, homeDir, account, installCmd: installCmd || '', buildCmd, timeoutMs, signal, buildEnv });
+            await runLauncher({
+                workspace, homeDir, account, installCmd: installCmd || '', buildCmd, timeoutMs, signal, buildEnv,
+                installLog: logs.installLog, buildLog: logs.buildLog
+            });
         } catch (e) {
             // The install or build command exited non-zero, or pwsh could not
             // start. Named here because nothing further up can tell that apart
@@ -354,10 +410,15 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         return built;
     } finally {
         // A build that threw still wrote whatever explains why, and that tail is
-        // the only place the operator will ever see it: the workspace is wiped
-        // by the next build of any project.
+        // the only place the operator will ever see it. Then the logs go: the
+        // console holds what they said.
         if (stopTail) stopTail();
+        if (logs) {
+            for (const f of [logs.installLog, logs.buildLog]) {
+                try { fs.unlinkSync(f); } catch (_) { /* not written */ }
+            }
+        }
     }
 }
 
-module.exports = { buildInSandbox, scopeWorkspace };
+module.exports = { buildInSandbox, scopeWorkspace, openLogs };

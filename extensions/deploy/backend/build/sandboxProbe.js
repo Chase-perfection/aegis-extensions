@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { assertNoSymlinks, removeTree } = require('./symlinkGuard');
 
 /** Long enough for a cold logon on a loaded host, short enough to hold no slot for long. */
 const PROBE_TIMEOUT_MS = 30000;
@@ -30,16 +31,44 @@ async function probeAll({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs =
 }
 
 async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, account }) {
+    // Listed for sites too: never run, never walked (accountPool.js).
+    if (pool.isExcluded && pool.isExcluded(account)) {
+        const row = pool.health().find((h) => h.account === account);
+        return { account, ok: false, error: row ? row.error : 'excluded' };
+    }
     // A quarantined slot is not in the free list, so it cannot be borrowed:
-    // it is probed where it stands, and only `restore` brings it back.
+    // it is probed where it stands, and only `restore` brings it back. No
+    // build holds it and no process of it runs either way.
     const held = pool.health().find((h) => h.account === account);
     const inService = !(held && held.ok === false);
     if (inService) await pool.borrow(account);
+    let logs = null;
     try {
         const workspace = path.join(workspaceRoot, account);
         fs.mkdirSync(workspace, { recursive: true });
-        if (scopeWorkspace) await scopeWorkspace(workspace, account);
-        await runLauncher({ workspace, account, installCmd: '', buildCmd: 'exit 0', timeoutMs: PROBE_TIMEOUT_MS });
+        // Only when the list is not already exact, and then never through a
+        // link the last build left: the workspace is not emptied here, so a
+        // link found in it is removed with what it holds, and the list is
+        // set on the empty folder.
+        if (scopeWorkspace) {
+            await scopeWorkspace(workspace, account, {
+                beforeReplace: async () => {
+                    try {
+                        assertNoSymlinks(workspace);
+                    } catch (e) {
+                        if (e.code !== 'unsafe_symlink') throw e;
+                        for (const name of fs.readdirSync(workspace)) await removeTree(path.join(workspace, name), { why: 'job-ended' });
+                    }
+                }
+            });
+        }
+        // Required here and not at load: builder.js is the larger module, and
+        // the logs are the one thing the probe shares with a build.
+        logs = await require('./builder').openLogs(workspaceRoot, account);
+        await runLauncher({
+            workspace, account, installCmd: '', buildCmd: 'exit 0', timeoutMs: PROBE_TIMEOUT_MS,
+            installLog: logs.installLog, buildLog: logs.buildLog
+        });
         pool.restore(account);
         return { account, ok: true };
     } catch (e) {
@@ -49,6 +78,11 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, 
         if (e.sandboxStart || e.code === 'build_account_unconfigured') pool.quarantine(account, reason);
         return { account, ok: false, error: reason };
     } finally {
+        if (logs) {
+            for (const f of [logs.installLog, logs.buildLog]) {
+                try { fs.unlinkSync(f); } catch (_) { /* not written */ }
+            }
+        }
         if (inService) pool.release(account);
     }
 }
