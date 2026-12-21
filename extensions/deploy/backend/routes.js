@@ -285,10 +285,8 @@ function outsideTenant(v) {
 
 /**
  * Restricts the key an operator names to SYSTEM and the service account, as a
- * generated key is. A copy made in the tenant folder inherits the ACL of the
- * data root, which lets every local account read it, the accounts that run
- * other tenants' sites included. Looked up on each call so the tests can
- * replace it.
+ * generated key is, whatever ACL the copied file came with. Looked up on each
+ * call so the tests can replace it.
  */
 const protectOwnKey = (file) => require('./keyAcl').protect(file);
 
@@ -3106,8 +3104,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 return res.status(400).json({ success: false, error: certPathError(v) });
             }
             // A key that is there is opened, checked and restricted as when
-            // switching on: a second name for it is refused, and it does not
-            // stay readable by every local account while HTTPS is off.
+            // switching on: a second name for it is refused, and it is
+            // restricted to the service while HTTPS is off too.
             if (sent.keyFile !== undefined) {
                 const k = confineTls(req.tenantPaths, { keyFile: sent.keyFile }, { protectKey: protectOwnKey });
                 if (!k.ok && k.reason === 'unprotected') {
@@ -3116,6 +3114,16 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
                 }
                 if (!k.ok && k.reason !== 'unreadable') {
                     return res.status(400).json({ success: false, error: certPathError(k) });
+                }
+            } else if (prior.keyFile) {
+                // No key sent: the one the record names is restricted all the
+                // same, a pair saved before keys were restricted included. One
+                // refused for its place is left untouched, and switching off is
+                // not refused for it: nothing uses it while TLS is off.
+                const k = confineTls(req.tenantPaths, { keyFile: prior.keyFile }, { protectKey: protectOwnKey });
+                if (!k.ok && k.reason === 'unprotected') {
+                    logUnprotected(req);
+                    return res.status(400).json({ success: false, error: 'tls_key_protect_failed' });
                 }
             }
             tls = {

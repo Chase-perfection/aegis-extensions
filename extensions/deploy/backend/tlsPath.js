@@ -26,10 +26,11 @@
  * relied on for a folder that code may change while it is checked. Keeping
  * every accepted path out of that subtree takes it out of reach.
  *
- * Depends on `fs` and `path` only, so that every module that reads a TLS file
+ * Depends on `crypto`, `fs` and `path` only, so that every module that reads a TLS file
  * can require it without a cycle.
  */
 
+const crypto = require('crypto');
 const nodeFs = require('fs');
 const path = require('path');
 
@@ -95,8 +96,10 @@ function errnoOf(e) {
  * paths : `{ certFile?, keyFile? }`, only the fields present are checked.
  * opts  : `{ read = true, protectKey, fs }`. `fs` is injected by the tests only.
  *         `protectKey(realPath)`, when given and when reading, is called once
- *         on the key after every check has passed and before any byte is
- *         read, with the descriptor still open. It restricts who can read the
+ *         on the key after every check has passed, size included, and once
+ *         the bytes read prove to be a PEM private key, with the descriptor
+ *         still open. A key file that is not one is refused as `unreadable`
+ *         (`ENOTKEY`) and never passed to it. It restricts who can read the
  *         key; a throw refuses the pair as `unprotected`. Nothing refused is
  *         ever passed to it, so it never rewrites the ACL of a file outside.
  * Returns:
@@ -190,14 +193,6 @@ function confineTls(tenantPaths, paths, opts) {
         const late = pick(fields, verdicts);
         if (late) return late;
 
-        if (o.protectKey && fields.includes('keyFile')) {
-            try {
-                o.protectKey(real.keyFile);
-            } catch (_) {
-                return { ok: false, field: 'keyFile', reason: 'unprotected' };
-            }
-        }
-
         const bytes = {};
         for (const f of fields) {
             let b;
@@ -208,6 +203,19 @@ function confineTls(tenantPaths, paths, opts) {
             }
             if (b.length > MAX_FILE_BYTES) return { ok: false, field: f, reason: 'unreadable', errno: 'EFBIG' };
             bytes[f] = b;
+        }
+
+        // Restricted only once it is known to be what it is named as: a file of
+        // the tenant that is not a private key is never touched.
+        if (o.protectKey && fields.includes('keyFile')) {
+            if (!isPrivateKeyPem(bytes.keyFile)) {
+                return { ok: false, field: 'keyFile', reason: 'unreadable', errno: 'ENOTKEY' };
+            }
+            try {
+                o.protectKey(real.keyFile);
+            } catch (_) {
+                return { ok: false, field: 'keyFile', reason: 'unprotected' };
+            }
         }
         return { ok: true, bytes };
     } finally {
@@ -234,6 +242,18 @@ function ancestorAllowed(fs, abs, realRoot, realSites) {
         const up = path.dirname(dir);
         if (up === dir) return false;
         dir = up;
+    }
+}
+
+/** Whether `bytes` hold a PEM private key Node can load, alone or beside a certificate. */
+function isPrivateKeyPem(bytes) {
+    const text = bytes.toString('latin1');
+    if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) return false;
+    try {
+        crypto.createPrivateKey(text);
+        return true;
+    } catch (_) {
+        return false;
     }
 }
 

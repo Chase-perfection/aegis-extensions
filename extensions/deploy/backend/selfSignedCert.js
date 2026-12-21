@@ -259,14 +259,16 @@ function caFiles(tenantPaths) {
 const defaultProtect = (f) => require('./keyAcl').protect(f);
 
 /**
- * Writes `key` to `keyFile` and restricts it before anything else is written.
- * If the restriction fails the key is removed and the error thrown, so no key
- * is ever left readable.
+ * Writes `key` to `keyFile`, restricting the file while it is still empty:
+ * no byte of the key is ever in a file with the folder's ACL, even for the
+ * time `protectKey` takes. If the restriction or the write fails the file is
+ * removed and the error thrown, so no key is ever left readable.
  */
 function writeKey(keyFile, key, protectKey, flag = 'w') {
-    fs.writeFileSync(keyFile, key, { encoding: 'utf8', mode: 0o600, flag });
+    fs.writeFileSync(keyFile, '', { encoding: 'utf8', mode: 0o600, flag });
     try {
         protectKey(keyFile);
+        fs.writeFileSync(keyFile, key, { encoding: 'utf8', flag: 'r+' });
     } catch (e) {
         try { fs.rmSync(keyFile, { force: true }); } catch (_) { /* best effort */ }
         throw e;
@@ -275,25 +277,50 @@ function writeKey(keyFile, key, protectKey, flag = 'w') {
 
 /**
  * Writes each new file under a fresh name in the folder of its target, then,
- * once every one is written, renames each over its target. A name then holds a
- * new file with one link only: a hard link someone made to the old file keeps
+ * once every one is written, puts each in place in the order given: the old
+ * file is moved aside, then the new one renamed to its name. A name then holds
+ * a new file with one link only: a hard link someone made to the old file keeps
  * the old file, and nothing written here reaches it. Writing in place would go
- * through every name of the file. Every fresh name left is removed when
- * anything fails.
+ * through every name of the file.
+ *
+ * All or nothing. When any step fails, the new files already in place are
+ * removed and the old ones moved back, so the pair on disk stays the pair it
+ * was. Put first the file another account may hold open (the certificate,
+ * which is readable): a hold blocks the move aside, before anything changed.
  *
  * entries : `[{ target, write(tmpPath) }]`.
  */
 function replaceFiles(entries) {
-    const tmps = entries.map(({ target }) => path.join(path.dirname(target),
-        `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.tmp`));
+    const fresh = (target, tag) => path.join(path.dirname(target),
+        `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.${tag}`);
+    const tmps = entries.map(({ target }) => fresh(target, 'tmp'));
+    const olds = entries.map(({ target }) => fresh(target, 'old'));
+    const moved = [];
+    const placed = [];
     try {
         entries.forEach(({ write }, i) => write(tmps[i]));
-        entries.forEach(({ target }, i) => fs.renameSync(tmps[i], target));
+        entries.forEach(({ target }, i) => {
+            if (fs.existsSync(target)) {
+                fs.renameSync(target, olds[i]);
+                moved.push(i);
+            }
+            fs.renameSync(tmps[i], target);
+            placed.push(i);
+        });
     } catch (e) {
+        for (const i of placed.reverse()) {
+            try { fs.rmSync(entries[i].target, { force: true }); } catch (_) { /* best effort */ }
+        }
+        for (const i of moved.reverse()) {
+            try { fs.renameSync(olds[i], entries[i].target); } catch (_) { /* best effort */ }
+        }
         for (const tmp of tmps) {
             try { fs.rmSync(tmp, { force: true }); } catch (_) { /* best effort */ }
         }
         throw e;
+    }
+    for (const i of moved) {
+        try { fs.rmSync(olds[i], { force: true }); } catch (_) { /* best effort */ }
     }
 }
 
@@ -505,8 +532,8 @@ function needsRenewal(tenantPaths, certFile, caCert, now = Date.now()) {
  * that is only missing does not throw, as before.
  *
  * The operator's own key is restricted to the service with `protectKey` when
- * it is switched on here, as it is when the TLS route saves it: a copy in the
- * tenant folder inherits an ACL every local account can read. A key that
+ * it is switched on here, as it is when the TLS route saves it, whatever ACL
+ * the file came with. A key that
  * cannot be restricted throws `tls_key_protect_failed`, and nothing is
  * switched on or saved.
  *
@@ -558,8 +585,8 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
     const certFile = path.join(dir, `${project.id}.crt`);
     const keyFile = path.join(dir, `${project.id}.key`);
     replaceFiles([
-        { target: keyFile, write: (tmp) => writeKey(tmp, key, protectKey, 'wx') },
-        { target: certFile, write: (tmp) => fs.writeFileSync(tmp, cert, { encoding: 'utf8', flag: 'wx' }) }
+        { target: certFile, write: (tmp) => fs.writeFileSync(tmp, cert, { encoding: 'utf8', flag: 'wx' }) },
+        { target: keyFile, write: (tmp) => writeKey(tmp, key, protectKey, 'wx') }
     ]);
     project.tls = { enabled: true, certFile, keyFile, generated: true };
     if (save) save(project);

@@ -884,13 +884,20 @@ function startSiteFor({ slug, tenantPaths, project }) {
             return null;
         }
         console.error(`[Deploy] ${k}: could not generate an HTTPS certificate: ${e.message}`);
+        // A protected site left without a certificate it can be served
+        // securely with stays down: a listener in clear would only ever answer
+        // `site_not_tls`, and a stopped site is the clearer fault.
+        if (authMethods.isGated(project.auth) && !servesSecurely(project)) {
+            console.error(`[Deploy] ${k}: protected and without HTTPS, site not started`);
+            return null;
+        }
     }
 
     let tlsOptions;
     try {
         // The operator's own key is restricted again on every start: a renewal
-        // writes a new file, which inherits the folder's ACL, and a pair saved
-        // before keys were restricted was never restricted at all.
+        // writes a new file, which takes the ACL of its folder, and a pair
+        // saved before keys were restricted was never restricted at all.
         const own = project.tls && project.tls.generated !== true;
         tlsOptions = tlsOptionsFor(project, tenantPaths, own ? { protectKey: protectOwnKey } : undefined);
     } catch (e) {
