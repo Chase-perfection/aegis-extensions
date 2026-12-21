@@ -133,7 +133,7 @@ function restrict(target, inherit, mode, { run = defaultRun, platform = process.
     }
     const trusted = new Set([SYSTEM_SID, sid]);
     if (admins) trusted.add(ADMINISTRATORS_SID);
-    scrub(target, trusted, run);
+    scrub(target, trusted, sid, run);
 }
 
 /**
@@ -146,8 +146,19 @@ function restrict(target, inherit, mode, { run = defaultRun, platform = process.
  * `/restore` would set the exact DACL in one call but needs SeRestorePrivilege,
  * which only a SYSTEM service holds.
  */
-function scrub(target, trusted, run) {
-    const { allow, deny, other } = untrustedEntries(saveSddl(target, run), trusted);
+function scrub(target, trusted, sid, run) {
+    const read = () => {
+        const sddl = saveSddl(target, run);
+        let found = untrustedEntries(sddl, trusted);
+        // Only an entry the table cannot name sends us to ask the host how it
+        // writes the service account: most hosts write it as a full SID.
+        if (found.other) {
+            const own = ownAlias(sid, target, run);
+            if (own) found = untrustedEntries(sddl, trusted, { [own]: sid });
+        }
+        return found;
+    };
+    const { allow, deny, other } = read();
     if (allow.length === 0 && deny.length === 0 && other === 0) return;
     try {
         if (allow.length) run('icacls', [target, '/remove:g', ...allow.map((s) => `*${s}`)]);
@@ -155,9 +166,13 @@ function scrub(target, trusted, run) {
     } catch (e) {
         throw fail(`icacls could not remove foreign entries on ${target}`, stderrOf(e));
     }
-    const left = untrustedEntries(saveSddl(target, run), trusted);
+    const left = read();
     if (left.allow.length || left.deny.length || left.other) {
-        throw fail(`${target} still grants or denies principals other than SYSTEM, the service account and Administrators`);
+        // The DACL that was left goes in the message, for the log: SIDs and
+        // rights, no secret, and the one thing that tells which entry stayed.
+        let dacl = '';
+        try { dacl = ` (left: ${daclLine(saveSddl(target, run))})`; } catch (_) { /* the message is enough */ }
+        throw fail(`${target} still grants or denies principals other than SYSTEM, the service account and Administrators${dacl}`);
     }
 }
 
@@ -171,28 +186,89 @@ const SDDL_ALIASES = {
 };
 
 /**
- * Allow and deny entries of the DACL in `sddl` that are not an allow for a
- * trusted SID. `other` counts entries icacls cannot remove by SID (object or
- * callback types, unknown aliases, or any entry the pattern did not read, such
- * as a conditional one with nested parentheses): the caller treats them as a
- * failure.
+ * The alias icacls writes for `sid` on this host, or null when it writes the
+ * SID itself or an alias of the table above.
  *
- * The file `/save` writes is the path on one line, then the SDDL on the next.
- * Only the SDDL line is read, so a path (on drive D, or holding a
- * parenthesis) is never taken for the DACL; no such line throws.
+ * Some aliases are relative to the host and stand for no fixed SID: `LA` is
+ * RID 500 of the local account database (the built-in Administrator), `LG`
+ * RID 501 (its Guest). A service running as that Administrator reads its own
+ * grant back as `LA`. Which SID such an alias names is never guessed from a
+ * RID, since a domain account can have RID 500 too. The host is asked instead:
+ * a fresh file beside `target` gets one grant, to `sid` and nothing else, and
+ * the one entry `/save` reads back is how this host writes `sid`. Anything but
+ * exactly that one allow entry, or an alias the table gives to another SID,
+ * throws `key_acl_failed`. The probe trusts the folder beside `target` as
+ * much as `saveSddl` already does.
+ *
+ * Remembered per runner and SID: the spelling of a SID does not change while
+ * the process lives.
  */
-function untrustedEntries(sddl, trusted) {
+const ownAliases = new WeakMap();
+
+function ownAlias(sid, target, run) {
+    let known = ownAliases.get(run);
+    if (!known) ownAliases.set(run, known = new Map());
+    if (known.has(sid)) return known.get(sid);
+    const parent = fs.existsSync(path.dirname(target)) ? path.dirname(target) : require('os').tmpdir();
+    const dir = fs.mkdtempSync(path.join(parent, '.aegis-acl-'));
+    let token;
+    try {
+        const probe = path.join(dir, 'probe');
+        fs.writeFileSync(probe, '', { flag: 'wx' });
+        try {
+            run('icacls', [probe, '/inheritance:r', '/grant:r', `*${sid}:F`]);
+        } catch (e) {
+            throw fail('icacls could not grant the service account on a probe file', stderrOf(e));
+        }
+        const line = daclLine(saveSddl(probe, run));
+        const entries = [...line.matchAll(/\(([^;)]*);[^;)]*;[^;)]*;[^;)]*;[^;)]*;([^;)]*)\)/g)];
+        if (entries.length !== 1 || (line.match(/\(/g) || []).length !== 1 || entries[0][1] !== 'A') {
+            throw fail(`cannot tell how this host writes the service account: ${line}`);
+        }
+        token = entries[0][2];
+    } finally {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+    }
+    let alias;
+    if (token === sid || (Object.hasOwn(SDDL_ALIASES, token) && SDDL_ALIASES[token] === sid)) alias = null;
+    else if (/^[A-Z]{2}$/.test(token) && !Object.hasOwn(SDDL_ALIASES, token)) alias = token;
+    else throw fail(`this host writes the service account ${sid} as ${token}`);
+    known.set(sid, alias);
+    return alias;
+}
+
+/** The SDDL line of a `/save` file. */
+function daclLine(sddl) {
     // `D:` then only DACL flags (P, AI, AR, NO_ACCESS_CONTROL) then an entry or
     // the end: an absolute path on drive D has a backslash there.
     const line = String(sddl).split(/\r?\n/).map((l) => l.trim())
         .find((l) => /^D:(?:P|AI|AR|NO_ACCESS_CONTROL)*(?:\(|$)/.test(l));
     if (line === undefined) throw fail('icacls /save returned no DACL');
+    return line;
+}
+
+/**
+ * Allow and deny entries of the DACL in `sddl` that are not an allow for a
+ * trusted SID. `own` maps the alias this host writes for the service account
+ * (see `ownAlias`) to its SID. `other` counts entries icacls cannot remove by
+ * SID (object or callback types, unknown aliases, or any entry the pattern did
+ * not read, such as a conditional one with nested parentheses): the caller
+ * treats them as a failure.
+ *
+ * The file `/save` writes is the path on one line, then the SDDL on the next.
+ * Only the SDDL line is read, so a path (on drive D, or holding a
+ * parenthesis) is never taken for the DACL; no such line throws.
+ */
+function untrustedEntries(sddl, trusted, own = {}) {
+    const line = daclLine(sddl);
     const allow = new Set();
     const deny = new Set();
     const entries = [...line.matchAll(/\(([^;)]*);[^;)]*;[^;)]*;[^;)]*;[^;)]*;([^;)]*)[^)]*\)/g)];
     let other = (line.match(/\(/g) || []).length - entries.length;
     for (const m of entries) {
-        const sid = /^S-1-[0-9-]+$/.test(m[2]) ? m[2] : SDDL_ALIASES[m[2]];
+        const sid = /^S-1-[0-9-]+$/.test(m[2]) ? m[2]
+            : Object.hasOwn(SDDL_ALIASES, m[2]) ? SDDL_ALIASES[m[2]]
+                : Object.hasOwn(own, m[2]) ? own[m[2]] : undefined;
         if (!sid || (m[1] !== 'A' && m[1] !== 'D')) { other += 1; continue; }
         if (m[1] === 'D') deny.add(sid);
         else if (!trusted.has(sid)) allow.add(sid);
