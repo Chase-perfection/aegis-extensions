@@ -33,10 +33,12 @@ param(
     [Parameter(Mandatory)][string]$AccountName,
     [Parameter(Mandatory)][string]$StartCmd,
     # The account's writable profile for this process: TEMP, APPDATA, the
-    # package caches, and the log. Beside `current/` and never inside it, which
-    # the account can only read.
+    # package caches. Beside `current/` and never inside it, which the account
+    # can only read.
     [Parameter(Mandatory)][string]$HomeDir,
-    [string]$LogFile = ''
+    # Opened by this script, as SYSTEM: `<project>\run-logs\<port>.log`, a
+    # folder no account opens (runtime.prepareRunLog), never the home.
+    [Parameter(Mandatory)][string]$LogFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,8 +51,6 @@ if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 $securePassword = Read-AccountSecret
 $appEnv = Read-ProjectEnv
 
-if (-not $LogFile) { $LogFile = Join-Path $HomeDir 'server.log' }
-New-Item -ItemType Directory -Force -Path $HomeDir | Out-Null
 
 # --- Job Object wrapper: the same one the build script uses. -----------------
 Add-Type -TypeDefinition @'
@@ -142,8 +142,7 @@ $defaults = @{ PYTHONUNBUFFERED = '1'; PYTHONIOENCODING = 'utf-8' }
 foreach ($name in $defaults.Keys) { if (-not $appEnv.ContainsKey($name)) { $appEnv[$name] = $defaults[$name] } }
 $environment = Get-SandboxEnvironment -AccountName $AccountName -HomeDir $HomeDir -ProjectEnv $appEnv
 
-$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
-$commandLine = "`"$cmdExe`" /d /s /c `"$StartCmd`""
+$commandLine = Format-SandboxCommandLine -Command $StartCmd -WithProfile
 
 try {
     $proc = [AegisSandbox.SandboxProcess]::Start($AccountName, $securePassword, $commandLine, $WorkspaceDir, $environment, $job, $LogFile)

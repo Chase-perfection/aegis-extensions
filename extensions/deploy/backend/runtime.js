@@ -42,6 +42,7 @@ const { spawn, execFile } = require('child_process');
 const machineStore = require('./machineStore');
 const hostTools = require('./build/hostTools');
 const ancestorAcl = require('./ancestorAcl');
+const { makeSystemDir, removeTree } = require('./build/symlinkGuard');
 
 const SCRIPT_PATH = path.join(__dirname, 'runtime', 'run-sandboxed-server.ps1');
 
@@ -137,6 +138,31 @@ const queue = new Map();
 
 /** `<slug>/<projectId>` -> the outgoing version, plus `since` and `lastSeen`. */
 const draining = new Map();
+
+/** `<slug>/<projectId>` -> the processes `stop` killed, until they exited (`waitStopped`). */
+const stopping = new Map();
+
+function exited(child) {
+    return typeof child.exitCode === 'number' || Boolean(child.signalCode);
+}
+
+/** Kills `child` and remembers it for `waitStopped`. */
+function killFor(k, child) {
+    if (!child) return;
+    try { child.kill(); } catch (_) { /* already gone */ }
+    if (typeof child.once !== 'function') return;
+    if (exited(child)) return;
+    const list = stopping.get(k) || [];
+    list.push(child);
+    stopping.set(k, list);
+    // Forgotten once it exits, awaited or not: a stop with no waitStopped
+    // after it must not keep the process object.
+    child.once('exit', () => {
+        const left = (stopping.get(k) || []).filter((c) => c !== child);
+        if (left.length) stopping.set(k, left);
+        else stopping.delete(k);
+    });
+}
 
 /** Called with (slug, projectId) when a draining version is stopped. */
 const freeListeners = [];
@@ -292,9 +318,9 @@ async function waitHealthy(port, { timeoutMs, intervalMs, alive, sleep } = {}) {
  * account or an application: production passes `spawnSandboxed`, the tests pass
  * a stub that starts a plain `http` server.
  */
-async function startProcess({ dir, account, startCmd, port, env, spawn, report, dataDir, proxyKey }) {
+async function startProcess({ dir, account, startCmd, port, env, spawn, report, dataDir, proxyKey, keepPorts }) {
     const say = report || { stage() { }, log() { } };
-    const child = await (spawn || spawnSandboxed)({ dir, account, startCmd, port, env, dataDir, proxyKey });
+    const child = await (spawn || spawnSandboxed)({ dir, account, startCmd, port, env, dataDir, proxyKey, keepPorts: keepPorts || [] });
 
     let exited = false;
     let exitInfo = null;
@@ -391,11 +417,13 @@ async function startOn({ k, start, slug, project, dir, startCmd, env, spawn, rep
 
     const child = await startProcess({
         dir, account, startCmd, port, env, report, dataDir, proxyKey,
+        // The outgoing version still writes its log, by port (prepareRunLog).
+        keepPorts: previous ? [previous.port] : [],
         // Held from its first instant, so `stop` reaches a process that has
         // not answered yet.
         spawn: async (opts) => {
             start.child = await (spawn || spawnSandboxed)(opts);
-            if (start.cancelled) start.child.kill();
+            if (start.cancelled) killFor(k, start.child);
             return start.child;
         }
     });
@@ -441,20 +469,47 @@ function stop(slug, projectId) {
     // must not keep a process on the machine for its last visitors.
     const hadOld = draining.has(k);
     if (hadOld) {
-        try { draining.get(k).child.kill(); } catch (_) { /* already gone */ }
+        killFor(k, draining.get(k).child);
         draining.delete(k);
     }
     // One that has not answered yet would otherwise come up after this.
     const start = starting.get(k);
     if (start) {
         start.cancelled = true;
-        try { if (start.child) start.child.kill(); } catch (_) { /* already gone */ }
+        killFor(k, start.child);
     }
     const held = running.get(k);
     if (!held) return hadOld;
     running.delete(k);
-    try { held.child.kill(); } catch (_) { /* already gone */ }
+    killFor(k, held.child);
     return true;
+}
+
+/**
+ * Settles once every process `stop` killed for the project has exited:
+ * `{ timedOut: false }`, or `{ timedOut: true }` after `ms`. A kill is a
+ * request; a deleted project's folder is moved and its account's files are
+ * removed only once nothing of it runs any more.
+ */
+function waitStopped(slug, projectId, ms = 10000) {
+    const k = key(slug, projectId);
+    const alive = (stopping.get(k) || []).filter((c) => !exited(c));
+    if (!alive.length) {
+        stopping.delete(k);
+        return Promise.resolve({ timedOut: false });
+    }
+    return new Promise((resolve) => {
+        let left = alive.length;
+        const timer = setTimeout(() => resolve({ timedOut: true }), ms);
+        for (const child of alive) {
+            child.once('exit', () => {
+                left -= 1;
+                if (left) return;
+                clearTimeout(timer);
+                resolve({ timedOut: false });
+            });
+        }
+    });
 }
 
 /**
@@ -552,12 +607,55 @@ async function grantData(dir, account) {
  * few seconds and must not share a log file.
  */
 function homeDirFor(dir, port) {
-    // A process runs from `releases/<sha>` (see cloner.stageRelease), whose
-    // parent is `releases/` and not the project. Its home stays beside
-    // `current/` either way, so a release folder holds only the release.
+    return path.join(projectDirOf(dir), 'run-home', String(port));
+}
+
+/**
+ * A process runs from `releases/<sha>` (see cloner.stageRelease), whose parent
+ * is `releases/` and not the project. Its home and its log stay beside
+ * `current/` either way, so a release folder holds only the release.
+ */
+function projectDirOf(dir) {
     const parent = path.dirname(dir);
-    const projectDir = path.basename(parent) === 'releases' ? path.dirname(parent) : parent;
-    return path.join(projectDir, 'run-home', String(port));
+    return path.basename(parent) === 'releases' ? path.dirname(parent) : parent;
+}
+
+const RUN_LOG_RE = /^\d+\.log$/;
+
+/**
+ * The log pwsh writes for a site on `port`: `<project>\run-logs\<port>.log`.
+ *
+ * pwsh runs as SYSTEM and opens that file itself, so the folder is one only
+ * SYSTEM and Administrators open (makeSystemDir), never the home the site
+ * account writes, where a link sent SYSTEM's write anywhere. What was there
+ * under this port's name goes first, a link without what it points to, and
+ * so do the logs of ports no version runs on any more. `keepPorts` are the
+ * ports of versions still serving.
+ */
+async function prepareRunLog(projectDir, port, { keepPorts = [] } = {}) {
+    const dir = makeSystemDir(path.join(projectDir, 'run-logs'));
+    const keep = new Set(keepPorts.map((p) => `${p}.log`));
+    for (const name of fs.readdirSync(dir)) {
+        if (!RUN_LOG_RE.test(name) || keep.has(name)) continue;
+        await removeTree(path.join(dir, name), { why: 'system-only' });
+    }
+    return path.join(dir, `${port}.log`);
+}
+
+/**
+ * A home made here, before the account has any right on it, gets the
+ * profile folders the sandbox points TEMP and APPDATA at. Made by SYSTEM in a
+ * folder no account writes yet; an existing home is the account's, and is
+ * not walked: the start command makes what is missing itself, as the account
+ * (Format-SandboxCommandLine).
+ */
+function makeHome(homeDir) {
+    if (fs.existsSync(homeDir)) return;
+    fs.mkdirSync(path.dirname(homeDir), { recursive: true });
+    fs.mkdirSync(homeDir);
+    for (const sub of ['Temp', 'AppData', path.join('AppData', 'Roaming'), path.join('AppData', 'Local')]) {
+        fs.mkdirSync(path.join(homeDir, sub));
+    }
 }
 
 /**
@@ -597,7 +695,7 @@ function servedFolder(dir) {
     throw Object.assign(new Error(`${dir} leads outside its project (${real})`), { code: 'runtime_acl_failed' });
 }
 
-async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey }) {
+async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey, keepPorts }) {
     const secret = machineStore.getBuildAccountSecret(account);
     if (!secret) {
         throw Object.assign(
@@ -633,7 +731,8 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
     }
 
     const homeDir = homeDirFor(dir, port);
-    fs.mkdirSync(homeDir, { recursive: true });
+    makeHome(homeDir);
+    const logFile = await prepareRunLog(projectDirOf(dir), port, { keepPorts: keepPorts || [] });
     // The data root grants local accounts nothing, so the account also needs
     // to cross each folder above these: traverse, read attributes and
     // synchronize, on that folder only, never list (ancestorAcl.js). It lists
@@ -664,17 +763,19 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
         '-WorkspaceDir', dir,
         '-AccountName', account,
         '-StartCmd', startCmd,
-        '-HomeDir', homeDir
+        '-HomeDir', homeDir,
+        '-LogFile', logFile
     ], { windowsHide: true, env: hostTools.withToolPath(childEnv, hostTools.toolDirs()) });
 }
 
 module.exports = {
-    isEnabled, accounts, portFor, targetFor, targetForRequest, isRunning, startedAt, restart, stop, health, waitHealthy,
+    isEnabled, accounts, portFor, targetFor, targetForRequest, isRunning, startedAt, restart, stop, waitStopped, health, waitHealthy,
     versions, isDraining, onSlotFree, reap, DRAIN_IDLE_MS, DRAIN_MAX_MS,
-    accountFor, startProcess, spawnSandboxed, grantAccess, grantData, homeDirFor,
+    accountFor, startProcess, spawnSandboxed, grantAccess, grantData, homeDirFor, prepareRunLog,
     HEALTH_TIMEOUT_MS, DRAIN_MS, DEFAULT_RUNTIME_BASE, runtimeBase,
     // Test seam: the flip is about which process the proxy points at, and a
     // test cannot reach that state without starting two of them.
     _running: running,
-    _draining: draining
+    _draining: draining,
+    _stopping: stopping
 };
