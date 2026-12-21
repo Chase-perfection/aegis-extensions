@@ -558,6 +558,12 @@ function homeDirFor(dir, port) {
  * itself or sit under this project's `releases\`; anything else stops the
  * start before a single entry is written. A folder that cannot be resolved is
  * granted as given, as before.
+ *
+ * The folder is returned spelled from `dir`'s project, not as the real path:
+ * resolving also expands a short (8.3) name or a data root that is a
+ * junction, and the real spelling would no longer read as under the data
+ * root, so the parents of the release would get no traverse entry. Both name
+ * the same folders once the containment above holds.
  */
 function servedFolder(dir) {
     const parent = path.dirname(dir);
@@ -573,7 +579,8 @@ function servedFolder(dir) {
     const fold = (p) => p.toLowerCase();
     const itself = path.join(realProject, path.relative(projectDir, dir));
     const releases = path.join(realProject, 'releases') + path.sep;
-    if (fold(real) === fold(itself) || fold(real).startsWith(fold(releases))) return real;
+    if (fold(real) === fold(itself)) return dir;
+    if (fold(real).startsWith(fold(releases))) return path.join(projectDir, path.relative(realProject, real));
     console.warn(`[Deploy] ${dir} leads to ${real}, outside its project's releases: not started, no right granted`);
     throw Object.assign(new Error(`${dir} leads outside its project (${real})`), { code: 'runtime_acl_failed' });
 }
