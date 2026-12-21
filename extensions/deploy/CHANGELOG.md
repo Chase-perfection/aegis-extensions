@@ -17,17 +17,20 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 - Each file is read once, by the service, through the handle it checked. A
   file over 1 MiB is not read.
 - The key an operator names is restricted to the service when it is saved, as
-  a generated key is: a copy in the tenant folder otherwise inherits read
-  access for every local account. A key that cannot be restricted is refused
-  with `400 tls_key_protect_failed`, on `POST .../tls` and on `POST .../auth`
-  when it switches a stored pair on.
+  a generated key is, HTTPS on or off, the key already stored included. Only a
+  file that reads as a PEM private key is touched. A key that cannot be
+  restricted is refused with `400 tls_key_protect_failed`, on `POST .../tls`
+  and on `POST .../auth` when it switches a stored pair on.
 - The operator's key is restricted again every time its site starts, which
   covers a renewal that writes a new file and a pair saved before this
   release. A site whose key cannot be restricted at start stays stopped.
-- A generated pair is written under fresh names and renamed into place, so a
+- A generated key is restricted while its file is still empty. A generated
+  pair is written under fresh names and put in place whole or not at all, so a
   hard link to the old files does not reach the new ones. A generated pair
   that has a second name is made again when its site starts, and when HTTPS is
   saved with both fields empty.
+- A protected site whose certificate cannot be made stays stopped instead of
+  listening without HTTPS.
 - A folder or file name ending with a dot or a space is refused as malformed,
   and a path that is itself a link leading nowhere is refused as outside the
   tenant.

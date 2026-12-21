@@ -1336,13 +1336,13 @@ is itself a link leading nowhere, and a file with more than one hard link. Copy
 a file that has several names. A second name for a file of the same tenant is
 refused as well.
 
-The data root grants every local account read access, and a file copied into
-the tenant folder inherits it. So once the key named has passed every check, and
-before it is read, the service restricts it as it restricts a key it generates:
-inheritance cut, only SYSTEM and the service account left. That happens on
-`POST .../tls` with `enabled: true`, on `enabled: false` when the key file is
-there, and when the protection route switches a stored pair of the operator's
-on. A file refused for its place is never touched. After this an administrator
+Once the key named has passed every check, its size included, and its bytes
+read as a PEM private key, the service restricts it as it restricts a key it
+generates: inheritance cut, only SYSTEM and the service account left. That
+happens on `POST .../tls` with `enabled: true`, on `enabled: false` when the
+key file is there (the one sent, or else the one already stored), and when the
+protection route switches a stored pair of the operator's on. A file refused
+for its place, or that is not a private key, is never touched. After this an administrator
 who is not the file's owner has to grant themselves access again, or take
 ownership, to read or rewrite it. The key of the operator's is restricted
 again every time its site starts, so a renewal that writes a new file, or a
@@ -1350,8 +1350,13 @@ pair saved before keys were restricted, is restricted at the next start. A site
 whose key of the operator's cannot be restricted at start stays stopped, in
 clear as in TLS, whether it is protected or not.
 
-A pair Aegis generates is written under fresh names and renamed over the old
-ones, so a hard link someone made to the old files keeps the old files only.
+A key Aegis generates is restricted while its file is still empty, then
+written. A pair Aegis generates is written under fresh names and put in place
+certificate first, each old file moved aside before the new one takes its
+name; when any step fails the old pair is put back, so the files on disk always
+match. A hard link someone made to the old files keeps the old files only. A
+protected site whose certificate cannot be made stays stopped, in clear as in
+TLS.
 A generated pair that has gained a second name is made again, under the same
 names, when its site starts and when HTTPS is saved with both fields empty.
 That holds only while the record names the place Aegis writes the pair
@@ -1362,7 +1367,7 @@ else the pair is refused and the site stays stopped.
 |---|---|---|---|
 | `bad_cert_path`, `bad_key_path` | 400 | The path is empty, relative, or not an acceptable path | Give an absolute path to a `.pem` file |
 | `cert_path_outside_tenant`, `key_path_outside_tenant` | 400 | The file is outside the tenant folder, under `deploy\sites\`, or has several hard links | Copy the file into the tenant folder, outside `deploy\sites\`, and name the copy |
-| `tls_cert_unreadable` | 400 | The file is missing, is not a file, or is too large | Check that both files exist at the paths given, then save again. When the site was running, it is stopped until a readable pair is named |
+| `tls_cert_unreadable` | 400 | The file is missing, is not a file, is too large, or the key is not a PEM private key | Check that both files exist at the paths given, then save again. When the site was running, it is stopped until a readable pair is named |
 | `tls_path_outside_tenant` | 400 | The pair Aegis generated for the site is no longer inside the tenant folder, or has several hard links | Save HTTPS again with both fields empty to have a new pair made, or name a pair that is inside the folder |
 | `tls_key_protect_failed` | 400 | The key named could not be restricted to the service. Nothing is saved. Also answered by `POST .../auth` when it switches a stored pair on | Check that the service account can change the permissions of the key file (owner, or an ACL that lets it), then save again |
 
