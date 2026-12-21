@@ -2,7 +2,7 @@
 
 Clones a git branch and serves it as a site, with an optional sandboxed build.
 
-## Unreleased
+## 0.2.26
 
 - Security: a site's rights are set on its served folder and its data folder
   alone, and reach what is inside by inheritance. Aegis no longer walks the
