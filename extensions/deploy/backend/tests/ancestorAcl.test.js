@@ -179,10 +179,13 @@ test('on NTFS, the traverse entry lets an account reach its folder through paren
         // and named in every refusal that fails.
         const acl = new Map([...crossed.sddl, ...bare.sddl]);
         const shown = (dir) => `${path.basename(path.dirname(dir))}\\${path.basename(dir)}: ${acl.get(dir)}`;
-        const entry = `(A;;0x1000a0;;;${sid})`;
+        // Get-Acl writes the built-in Administrator (RID 500) as the alias LA,
+        // as the key folder's own check already knows: either spelling is the same account.
+        const written = (dir) => /\(A;;0x1000a0;;;LA\)/.test(String(acl.get(dir))) && /-500$/.test(sid) ? 'LA' : sid;
+        const entryFor = (dir) => `(A;;0x1000a0;;;${written(dir)})`;
         for (const dir of [bare.a, bare.b]) assert.deepStrictEqual(daclOf(acl.get(dir)), daclOf(SYSTEM_ONLY), shown(dir));
         for (const dir of [crossed.a, crossed.b]) {
-            assert.deepStrictEqual(daclOf(acl.get(dir)), { protected: true, aces: [...daclOf(SYSTEM_ONLY).aces, entry].sort() }, shown(dir));
+            assert.deepStrictEqual(daclOf(acl.get(dir)), { protected: true, aces: [...daclOf(SYSTEM_ONLY).aces, entryFor(dir)].sort() }, shown(dir));
         }
 
         // With the entry: every way a runtime walks up to its folder works.
