@@ -40,6 +40,10 @@ jobs:
       # at. This runner has none, and the Aegis repository is private, so it
       # cannot clone one without a token. Stated rather than hidden: see
       # README.md, "The four that need Aegis on disk".
+      # The account and privileges the suite runs under: a test on access
+      # lists can pass or fail with them, so the log says what they were.
+      - name: Show the runner account
+        run: whoami /user; whoami /priv
       - name: Run every extension's suite
         run: npm test
         env:
