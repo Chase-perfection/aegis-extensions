@@ -368,73 +368,81 @@ test('the proxy key reaches only the child JSON environment and cannot be overri
     assert.strictEqual(launch.options.maxBuffer, undefined, 'a server logs forever: no buffer cap may kill it');
 });
 
-test('before the grants and the start, each parent of its folders under the data root, the served release included, is crossed by the account SID', { skip: process.platform !== 'win32' && 'icacls runs on Windows only' }, async (t) => {
-    const originalSpawn = childProcess.spawn;
-    const originalExecFile = childProcess.execFile;
-    const originalSecret = machineStore.getBuildAccountSecret;
-    const originalRoot = process.env.AEGIS_DATA_ROOT;
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-data-root-'));
-    const sid = 'S-1-5-21-100-200-300-1001';
-    const order = [];
+// The data root is the operator's choice and may be a junction, or reach the
+// process under a short (8.3) name: the served release is resolved, and must
+// still read as under it.
+for (const [how, viaJunction] of [['', false], [', the data root being a junction', true]]) {
+    test(`before the grants and the start, each parent of its folders under the data root, the served release included, is crossed by the account SID${how}`, { skip: process.platform !== 'win32' && 'icacls runs on Windows only' }, async (t) => {
+        const originalSpawn = childProcess.spawn;
+        const originalExecFile = childProcess.execFile;
+        const originalSecret = machineStore.getBuildAccountSecret;
+        const originalRoot = process.env.AEGIS_DATA_ROOT;
+        const made = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-data-root-'));
+        const root = viaJunction ? `${made}-link` : made;
+        if (viaJunction) fs.symlinkSync(made, root, 'junction');
+        const sid = 'S-1-5-21-100-200-300-1001';
+        const order = [];
 
-    childProcess.spawn = () => { order.push(['spawn']); return new EventEmitter(); };
-    childProcess.execFile = (file, args, options, cb) => {
-        if (/powershell\.exe$/i.test(file)) {
-            order.push(['sid', options.env.AEGIS_SID_NAME]);
-            setImmediate(() => cb(null, `${sid}\r\n`, ''));
-        } else {
-            order.push(['icacls', args]);
-            setImmediate(() => cb(null, '', ''));
-        }
-    };
-    machineStore.getBuildAccountSecret = () => 'account-password';
-    process.env.AEGIS_DATA_ROOT = root;
-    delete require.cache[require.resolve('../runtime')];
-    delete require.cache[require.resolve('../ancestorAcl')];
-    const isolatedRuntime = require('../runtime');
-    t.after(() => {
-        childProcess.spawn = originalSpawn;
-        childProcess.execFile = originalExecFile;
-        machineStore.getBuildAccountSecret = originalSecret;
-        if (originalRoot === undefined) delete process.env.AEGIS_DATA_ROOT;
-        else process.env.AEGIS_DATA_ROOT = originalRoot;
+        childProcess.spawn = () => { order.push(['spawn']); return new EventEmitter(); };
+        childProcess.execFile = (file, args, options, cb) => {
+            if (/powershell\.exe$/i.test(file)) {
+                order.push(['sid', options.env.AEGIS_SID_NAME]);
+                setImmediate(() => cb(null, `${sid}\r\n`, ''));
+            } else {
+                order.push(['icacls', args]);
+                setImmediate(() => cb(null, '', ''));
+            }
+        };
+        machineStore.getBuildAccountSecret = () => 'account-password';
+        process.env.AEGIS_DATA_ROOT = root;
         delete require.cache[require.resolve('../runtime')];
         delete require.cache[require.resolve('../ancestorAcl')];
-        fs.rmSync(root, { recursive: true, force: true });
+        const isolatedRuntime = require('../runtime');
+        t.after(() => {
+            childProcess.spawn = originalSpawn;
+            childProcess.execFile = originalExecFile;
+            machineStore.getBuildAccountSecret = originalSecret;
+            if (originalRoot === undefined) delete process.env.AEGIS_DATA_ROOT;
+            else process.env.AEGIS_DATA_ROOT = originalRoot;
+            delete require.cache[require.resolve('../runtime')];
+            delete require.cache[require.resolve('../ancestorAcl')];
+            if (viaJunction) fs.rmSync(root);
+            fs.rmSync(made, { recursive: true, force: true });
+        });
+
+        // `current` as a publish leaves it: a junction onto the release it serves,
+        // whose own parent Node walks when it resolves a module.
+        const site = path.join(root, 'tenants', 'alpha', 'deploy', 'sites', 'shop');
+        const release = path.join(site, 'releases', 'abc123');
+        const current = path.join(site, 'current');
+        const data = path.join(site, 'data');
+        fs.mkdirSync(release, { recursive: true });
+        fs.mkdirSync(data, { recursive: true });
+        fs.symlinkSync(release, current, 'junction');
+
+        await isolatedRuntime.spawnSandboxed({
+            dir: current, account: 'run-a', startCmd: 'node server.js', port: 3201, env: {}, dataDir: data, proxyKey: 'k'
+        });
+
+        const traverse = order.filter((o) => o[0] === 'icacls' && o[1].some((a) => a.endsWith(':(X,RA,S)')));
+        assert.deepStrictEqual(traverse.map((o) => o[1][0]), [
+            root,
+            path.join(root, 'tenants'),
+            path.join(root, 'tenants', 'alpha'),
+            path.join(root, 'tenants', 'alpha', 'deploy'),
+            path.join(root, 'tenants', 'alpha', 'deploy', 'sites'),
+            site,
+            path.join(site, 'releases'),
+            path.join(site, 'run-home')
+        ]);
+        for (const o of traverse) assert.strictEqual(o[1][2], `*${sid}:(X,RA,S)`);
+        const lastTraverse = order.lastIndexOf(traverse[traverse.length - 1]);
+        const firstGrant = order.findIndex((o) => o[0] === 'icacls' && o[1].some((a) => /\(OI\)\(CI\)/.test(a)));
+        assert.ok(firstGrant > lastTraverse, 'the parents are crossed before the folders are granted');
+        assert.strictEqual(order[order.length - 1][0], 'spawn', 'and before the process starts');
+        assert.deepStrictEqual(order.filter((o) => o[0] === 'sid'), [['sid', 'run-a']]);
     });
-
-    // `current` as a publish leaves it: a junction onto the release it serves,
-    // whose own parent Node walks when it resolves a module.
-    const site = path.join(root, 'tenants', 'alpha', 'deploy', 'sites', 'shop');
-    const release = path.join(site, 'releases', 'abc123');
-    const current = path.join(site, 'current');
-    const data = path.join(site, 'data');
-    fs.mkdirSync(release, { recursive: true });
-    fs.mkdirSync(data, { recursive: true });
-    fs.symlinkSync(release, current, 'junction');
-
-    await isolatedRuntime.spawnSandboxed({
-        dir: current, account: 'run-a', startCmd: 'node server.js', port: 3201, env: {}, dataDir: data, proxyKey: 'k'
-    });
-
-    const traverse = order.filter((o) => o[0] === 'icacls' && o[1].some((a) => a.endsWith(':(X,RA,S)')));
-    assert.deepStrictEqual(traverse.map((o) => o[1][0]), [
-        root,
-        path.join(root, 'tenants'),
-        path.join(root, 'tenants', 'alpha'),
-        path.join(root, 'tenants', 'alpha', 'deploy'),
-        path.join(root, 'tenants', 'alpha', 'deploy', 'sites'),
-        site,
-        path.join(site, 'releases'),
-        path.join(site, 'run-home')
-    ]);
-    for (const o of traverse) assert.strictEqual(o[1][2], `*${sid}:(X,RA,S)`);
-    const lastTraverse = order.lastIndexOf(traverse[traverse.length - 1]);
-    const firstGrant = order.findIndex((o) => o[0] === 'icacls' && o[1].some((a) => /\(OI\)\(CI\)/.test(a)));
-    assert.ok(firstGrant > lastTraverse, 'the parents are crossed before the folders are granted');
-    assert.strictEqual(order[order.length - 1][0], 'spawn', 'and before the process starts');
-    assert.deepStrictEqual(order.filter((o) => o[0] === 'sid'), [['sid', 'run-a']]);
-});
+}
 
 for (const [name, linkAt] of [['a release', 'release'], ['current', 'current']]) {
     test(`${name} that points into another tenant: no entry on that tenant's folders, and the site does not start`, { skip: process.platform !== 'win32' && 'junctions and icacls are Windows only' }, async (t) => {
