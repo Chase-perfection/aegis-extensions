@@ -4,6 +4,13 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- The TLS key folder is restricted when the service runs as the built-in
+  Administrator: the host writes that account as `LA` in an access list, which
+  was read as a stranger and stopped the restriction. A probe file now shows
+  how the host writes the service account, and only `LA` for a `-500` account
+  is accepted.
+- A site starts when the data root is reached through a junction or a short
+  (8.3) name: its served folder is named by its path under the data root.
 - `GET /api/deploy/status` is for administrators: it names the server's network
   interfaces and the state of its build accounts. A member gets `403 forbidden`,
   and the page then shows them the projects without the setup steps or the
