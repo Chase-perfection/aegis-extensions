@@ -94,7 +94,10 @@ test('sandbox facts', { skip, timeout: 600000 }, async (t) => {
             { name: 'success', over: { installCmd: BACKGROUND, buildCmd: 'echo built' } },
             { name: 'failure', over: { installCmd: `${BACKGROUND} & exit 1` } },
             { name: 'timeout', over: { installCmd: 'ping -n 600 127.0.0.1 >nul', timeoutMs: 3000 } },
-            { name: 'cancel', over: { installCmd: `${BACKGROUND} & ping -n 600 127.0.0.1 >nul` }, cancelAfter: 2000 }
+            // Several moments, so one falls while pwsh is still starting the
+            // process: a pwsh killed there left it suspended, outside any Job.
+            ...[300, 900, 1500, 2000, 2600, 3500, 5000].map((ms) => (
+                { name: `cancel@${ms}`, over: { installCmd: `${BACKGROUND} & ping -n 600 127.0.0.1 >nul` }, cancelAfter: ms }))
         ];
         for (const c of cases) {
             const over = Object.assign({}, c.over);

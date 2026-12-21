@@ -236,3 +236,69 @@ test('the emptying command keeps the folder, empties it, never enters a link, an
     assert.deepStrictEqual(fs.readdirSync(cwd), ['mine.txt'], 'a missing folder made the command empty where it ran');
     assert.deepStrictEqual(fs.readdirSync(b), [], 'a missing first folder stopped the second');
 });
+
+/**
+ * A pwsh that can be asked to stop: ending its stdin makes it exit after
+ * `stdinExitAfter` ms (or never, with `exitOnStdinEnd: false`), as the script
+ * does once it has ended its Job and seen it empty. `kill` is the hard stop.
+ */
+function stoppableExecFile({ exitOnStdinEnd = true, stdinExitAfter = 50, exitCode = 1 } = {}) {
+    const seen = { stdinEnded: false, killed: false, calls: [] };
+    const execFile = (file, args, options, cb) => {
+        seen.calls.push({ file, args, options });
+        const child = new EventEmitter();
+        child.pid = 4243;
+        let done = false;
+        const finish = (code) => {
+            if (done) return;
+            done = true;
+            cb(Object.assign(new Error('Command failed'), { code }), '', 'command cancelled');
+            child.emit('exit', code, null);
+        };
+        child.stdin = { end: () => { seen.stdinEnded = true; if (exitOnStdinEnd) setTimeout(() => finish(exitCode), stdinExitAfter); } };
+        child.kill = () => { seen.killed = true; finish(null); };
+        return child;
+    };
+    return { execFile, seen };
+}
+
+// Killing pwsh while it starts the build's process leaves that process
+// suspended, outside any Job, for good: Node never kills pwsh to stop a build.
+test('a cancel asks pwsh to stop through its stdin, and does not kill it', async () => {
+    const { execFile, seen } = stoppableExecFile();
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 20);
+    await assert.rejects(launcher.runLauncher(Object.assign({}, OPTS, { signal: ctl.signal }), { execFile, secretFor }),
+        (e) => e.code === 'ABORT_ERR' && /command cancelled/.test(e.output));
+    assert.strictEqual(seen.stdinEnded, true, 'pwsh was not asked to stop');
+    assert.strictEqual(seen.killed, false, 'pwsh was killed');
+    assert.strictEqual(seen.calls[0].options.signal, undefined, 'execFile would kill pwsh on the abort');
+    assert.strictEqual(seen.calls[0].options.timeout, undefined, 'execFile would kill pwsh on its timeout');
+});
+
+test('a pwsh that does not stop when asked is killed after the grace period', async () => {
+    const { execFile, seen } = stoppableExecFile({ exitOnStdinEnd: false });
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 20);
+    await assert.rejects(launcher.runLauncher(Object.assign({}, OPTS, { signal: ctl.signal }), { execFile, secretFor, graceMs: 100 }),
+        (e) => e.code === 'ABORT_ERR');
+    assert.strictEqual(seen.stdinEnded, true);
+    assert.strictEqual(seen.killed, true);
+});
+
+test('the launcher bound stops pwsh through its stdin too', async () => {
+    const { execFile, seen } = stoppableExecFile();
+    await assert.rejects(launcher.runLauncher(OPTS, { execFile, secretFor, stopAfterMs: 30 }), (e) => e.timedOut === true);
+    assert.strictEqual(seen.stdinEnded, true);
+    assert.strictEqual(seen.killed, false);
+});
+
+// Exit 4: the Job was ended but processes of the account still ran 30 s
+// later. The slot is out of service and nothing of the account is walked.
+test('processes left running after the Job is ended take the slot out of service', async () => {
+    const left = Object.assign(new Error('Command failed'), { code: launcher.ACCOUNT_NOT_QUIET_EXIT });
+    const { execFile } = fakeExecFile({ err: left, callbackAfter: 0, exitAfter: 10 });
+    assert.strictEqual(launcher.ACCOUNT_NOT_QUIET_EXIT, 4);
+    await assert.rejects(launcher.runLauncher(OPTS, { execFile, secretFor }),
+        (e) => e.sandboxStart === true && e.accountNotQuiet === true);
+});
