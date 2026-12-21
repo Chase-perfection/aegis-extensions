@@ -7,6 +7,7 @@ const { assertNoSymlinks } = require('./symlinkGuard');
 const { applyAutofixes } = require('./autofix');
 const hostTools = require('./hostTools');
 const { discard } = require('../discard');
+const ancestorAcl = require('../ancestorAcl');
 
 /** How often the console catches up with what the sandbox has written. */
 const TAIL_INTERVAL_MS = 400;
@@ -195,13 +196,25 @@ function emptyHome(homeDir) {
  *
  * Principals by SID: the hosts are French Windows, and "Administrators" does
  * not resolve there.
+ *
+ * Then the account gets to cross the folders above the workspace, up to the
+ * data root, which grants local accounts nothing (ancestorAcl.js). Here and
+ * not in Create-BuildAccounts.ps1, so a host set up before needs no new run of
+ * the script, and an update of Aegis that rewrites the root is repaired by the
+ * next build or probe.
+ *
+ * `deps` is for the tests: the icacls runner, the traverse and the platform.
  */
-function scopeWorkspace(dir, account) {
-    if (process.platform !== 'win32') return;
+async function scopeWorkspace(dir, account, {
+    run = (args) => execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' }),
+    traverse = ancestorAcl.grantTraverse,
+    platform = process.platform
+} = {}) {
+    if (platform !== 'win32') return;
     try {
-        execFileSync('icacls', [dir, '/inheritance:r',
-            '/grant:r', `${account}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q'],
-        { windowsHide: true, stdio: 'pipe' });
+        run([dir, '/inheritance:r',
+            '/grant:r', `${account}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q']);
+        await traverse([dir], account);
     } catch (e) {
         throw Object.assign(
             new Error(`could not give build account ${account} its workspace ${dir}: `
@@ -288,7 +301,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // ProgramData's instead, so Windows refused to start the build there
         // ("Access is denied") on every build after the first.
         emptyDir(workspace);
-        if (scopeWorkspace) scopeWorkspace(workspace, account);
+        if (scopeWorkspace) await scopeWorkspace(workspace, account);
         // Asynchronous: a repository that commits its dependencies is as many
         // files as a build, and a synchronous copy holds the backend for it.
         await fs.promises.cp(staging, workspace, { recursive: true });
@@ -299,7 +312,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // package caches (`emptyHome`).
         const homeDir = `${workspace}.home`;
         emptyHome(homeDir);
-        if (scopeWorkspace) scopeWorkspace(homeDir, account);
+        if (scopeWorkspace) await scopeWorkspace(homeDir, account);
 
         // On the copy, never on the clone: a dependency this build has no use
         // for is dropped here rather than downloaded again on every deployment.

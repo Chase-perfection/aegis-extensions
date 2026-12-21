@@ -41,6 +41,7 @@ const { spawn, execFile } = require('child_process');
 
 const machineStore = require('./machineStore');
 const hostTools = require('./build/hostTools');
+const ancestorAcl = require('./ancestorAcl');
 
 const SCRIPT_PATH = path.join(__dirname, 'runtime', 'run-sandboxed-server.ps1');
 
@@ -584,6 +585,20 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
 
     const homeDir = homeDirFor(dir, port);
     fs.mkdirSync(homeDir, { recursive: true });
+    // The data root grants local accounts nothing, so the account also needs
+    // to cross each folder above these: traverse, read attributes and
+    // synchronize, on that folder only, never list (ancestorAcl.js). It lists
+    // neither the root, nor `tenants\`, nor its own tenant. Asked on every
+    // start, like the grants below: an update of Aegis rewrites the root and
+    // drops the entry there. `current` is a junction onto a release, and Node
+    // walks the folders above where it points, so those count too.
+    let real = dir;
+    try { real = fs.realpathSync.native(dir); } catch (_) { /* granted as given */ }
+    try {
+        await ancestorAcl.grantTraverse([dir, real, homeDir, dataDir].filter(Boolean), account);
+    } catch (e) {
+        throw Object.assign(new Error(e.message), { code: 'runtime_acl_failed' });
+    }
     await grantAccess(dir, account);
     await grantData(homeDir, account);
     if (dataDir) await grantData(dataDir, account);
