@@ -144,3 +144,18 @@ test('the log paths are mandatory and have no default in the account folders', (
     assert.doesNotMatch(build, /Join-Path \$WorkspaceDir '[^']*\.log'/);
     assert.doesNotMatch(server, /Join-Path \$HomeDir '[^']*\.log'/);
 });
+
+// A process started with CreateProcessWithTokenW is already in a job of the
+// Secondary Logon service when it is put in ours, so ours is nested under
+// that job. A second command has a job of its own from the service, and
+// Windows refuses to put it in a job nested under another (error 5): every
+// build with an install command failed to start its build command. One job
+// per command, then.
+test('each build command gets a Job Object of its own', () => {
+    const build = fs.readFileSync(SCRIPTS.build, 'utf8');
+    const body = /function Invoke-Capped \{([\s\S]*?)\r?\n\}/.exec(build);
+    assert.ok(body, 'Invoke-Capped not found');
+    assert.match(body[1], /CreateCappedJob\(/, 'the job is not made per command');
+    const outside = build.replace(body[0], '');
+    assert.doesNotMatch(outside, /^\s*\$job\s*=\s*\[AegisBuild\.JobObject\]::CreateCappedJob/m, 'one job is still shared by the commands');
+});

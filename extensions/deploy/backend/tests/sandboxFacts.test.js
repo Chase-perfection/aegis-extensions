@@ -114,6 +114,8 @@ test('sandbox facts', { skip, timeout: 600000 }, async (t) => {
             const left = processesOf(account);
             note(st, 'settled-with-no-process', { case: c.name, outcome, left });
             assert.deepStrictEqual(left, [], `${c.name}: processes of the account outlived the launcher`);
+            // An install and a build: two commands, two starts (one job each).
+            if (c.name === 'success') assert.strictEqual(outcome, 'resolved', 'a build with an install command did not start its build command');
         }
     });
 
