@@ -63,3 +63,94 @@ test('a probe waits for a slot a build holds instead of running beside it', asyn
     await probing;
     assert.strictEqual(ran, true);
 });
+
+/*
+ * The probe does not empty the workspace (a build does, borrowed), so it
+ * sets the workspace's access list only when that list is not already exact,
+ * and never through a link the last build left in it.
+ */
+
+const { scopeWorkspace } = require('../build/builder');
+const { requireRealFs } = require('./helpers/realFs');
+const H = require('./helpers/reparse');
+
+/** builder.scopeWorkspace with an access list kept in memory. */
+function scopedWith(acl) {
+    return (dir, account, opts) => scopeWorkspace(dir, account, Object.assign({}, opts, {
+        platform: 'win32', acl, sidOf: async () => 'S-1-5-21-1-2-3-1009', traverse: async () => { }
+    }));
+}
+
+test('a workspace whose list is exact is not granted again by the probe', async () => {
+    const replaced = [];
+    const acl = { daclMatches: () => true, exactDacl: (dir) => replaced.push(dir) };
+    const root = tmpRoot();
+    fs.mkdirSync(path.join(root, 'a'));
+    fs.writeFileSync(path.join(root, 'a', 'kept.txt'), 'x');
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: async () => { }, scopeWorkspace: scopedWith(acl) });
+    assert.deepStrictEqual(replaced, []);
+    assert.ok(fs.existsSync(path.join(root, 'a', 'kept.txt')), 'the probe emptied the workspace');
+});
+
+test('a workspace whose list is not exact and holds a junction: the junction goes, then the list is set on the empty folder', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const w = path.join(root, 'witness');
+    fs.mkdirSync(path.join(w, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(w, 'sub', 'keep.txt'), 'k');
+    const before = H.saveDacl(w, { tree: true });
+    const workspace = path.join(root, 'a');
+    fs.mkdirSync(workspace);
+    fs.writeFileSync(path.join(workspace, 'left.txt'), 'x');
+    H.junction(path.join(workspace, 'node_modules'), w);
+    const replaced = [];
+    const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push([dir, fs.readdirSync(dir)]) };
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: async () => { }, scopeWorkspace: scopedWith(acl) });
+    assert.deepStrictEqual(replaced, [[workspace, []]]);
+    assert.strictEqual(H.saveDacl(w, { tree: true }), before, 'the list went through the junction');
+    assert.ok(fs.existsSync(path.join(w, 'sub', 'keep.txt')), 'the walk went through the junction');
+});
+
+test('a workspace whose list is not exact and holds no link keeps its files', async () => {
+    const root = tmpRoot();
+    fs.mkdirSync(path.join(root, 'a', 'node_modules'), { recursive: true });
+    const replaced = [];
+    const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push([dir, fs.readdirSync(dir)]) };
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: async () => { }, scopeWorkspace: scopedWith(acl) });
+    assert.deepStrictEqual(replaced, [[path.join(root, 'a'), ['node_modules']]]);
+});
+
+test('an account listed for sites too is never probed', async () => {
+    const pool = createPool(['a', 'x'], { shared: ['x'] });
+    const seen = [];
+    const results = await probeAll({ pool, workspaceRoot: tmpRoot(), runLauncher: async ({ account }) => { seen.push(account); } });
+    assert.deepStrictEqual(seen, ['a']);
+    assert.deepStrictEqual(results.map((r) => [r.account, r.ok]), [['a', true], ['x', false]]);
+    assert.strictEqual(pool.isExcluded('x'), true);
+});
+
+// pwsh runs as SYSTEM and opens the logs itself: never in the workspace the
+// account writes, where a link sends that write anywhere. Same folder as a
+// build's, `<root>\<account>.logs`, and gone once the probe is over.
+test('a probe names its logs in the account logs folder, never in the workspace, and removes them', async () => {
+    const root = tmpRoot();
+    let seen = null;
+    const [r] = await probeAll({
+        pool: createPool(['a']), workspaceRoot: root,
+        runLauncher: async (opts) => {
+            seen = opts;
+            fs.writeFileSync(opts.installLog, 'x');
+            fs.writeFileSync(opts.buildLog, 'x');
+        }
+    });
+    assert.strictEqual(r.ok, true);
+    const logs = path.join(root, 'a.logs');
+    assert.ok(seen.installLog && seen.buildLog, 'the probe passed no log path');
+    for (const f of [seen.installLog, seen.buildLog]) {
+        assert.strictEqual(path.dirname(f), logs);
+        assert.match(path.basename(f), /^[0-9a-f]{32}-(install|build)\.log$/);
+    }
+    assert.deepStrictEqual(fs.readdirSync(logs), []);
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, 'a')), []);
+});

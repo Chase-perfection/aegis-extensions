@@ -98,3 +98,67 @@ test('borrow(account) waits for that slot and leaves the others to anyone else',
     await wantA;
     assert.strictEqual(got, 'a');
 });
+
+/*
+ * An account listed both for sites and for builds never builds. A build
+ * walks and empties its account's folders as SYSTEM once the account's
+ * processes are gone, and a site running as the same account is a process
+ * of it that never goes.
+ */
+
+const SHARED = 'listed as both a site account and a build account: its builds are refused';
+
+/** accountPool.js as it loads with these two variables. */
+function loadWith(build, runtime) {
+    const file = require.resolve('../build/accountPool');
+    const saved = { b: process.env.AEGIS_BUILD_ACCOUNTS, r: process.env.AEGIS_RUNTIME_ACCOUNTS, warn: console.warn };
+    const warned = [];
+    if (build === undefined) delete process.env.AEGIS_BUILD_ACCOUNTS; else process.env.AEGIS_BUILD_ACCOUNTS = build;
+    if (runtime === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS; else process.env.AEGIS_RUNTIME_ACCOUNTS = runtime;
+    console.warn = (line) => warned.push(String(line));
+    delete require.cache[file];
+    try {
+        return Object.assign(require(file), { warned });
+    } finally {
+        delete require.cache[file];
+        console.warn = saved.warn;
+        if (saved.b === undefined) delete process.env.AEGIS_BUILD_ACCOUNTS; else process.env.AEGIS_BUILD_ACCOUNTS = saved.b;
+        if (saved.r === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS; else process.env.AEGIS_RUNTIME_ACCOUNTS = saved.r;
+    }
+}
+
+test('an account in both lists is never lent, cannot be restored, and says why', async () => {
+    const { defaultPool: pool, warned } = loadWith('a, x ,b', 'site-1,x');
+    assert.ok(warned.some((l) => l.includes('x') && l.includes(SHARED)), `no line at load: ${warned.join(' | ')}`);
+    const lent = [await pool.borrow(), await pool.borrow()];
+    assert.deepStrictEqual(lent.sort(), ['a', 'b']);
+    pool.release('a');
+    pool.release('b');
+    let got = null;
+    pool.borrow('x').then((v) => { got = v; }, () => { });
+    pool.restore('x');
+    pool.release('x');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(got, null, 'the shared account was handed out');
+    assert.strictEqual(pool.isExcluded('x'), true);
+    const row = pool.health().find((h) => h.account === 'x');
+    assert.strictEqual(row.ok, false);
+    assert.strictEqual(row.error, SHARED);
+    for (let i = 0; i < 4; i++) {
+        const lentNow = await pool.borrow();
+        assert.notStrictEqual(lentNow, 'x');
+        pool.release(lentNow);
+    }
+});
+
+test('the default build accounts count when the variable is empty', () => {
+    const { defaultPool: pool } = loadWith(undefined, 'aegis-build-02');
+    assert.strictEqual(pool.isExcluded('aegis-build-02'), true);
+    assert.strictEqual(pool.isExcluded('aegis-build-01'), false);
+});
+
+test('lists with nothing in common exclude nothing', () => {
+    const { defaultPool: pool, warned } = loadWith('a,b', 'c');
+    assert.deepStrictEqual(pool.health().map((h) => h.ok), [null, null]);
+    assert.deepStrictEqual(warned, []);
+});

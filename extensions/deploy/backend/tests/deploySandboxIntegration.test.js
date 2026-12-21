@@ -80,26 +80,33 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
     });
     assert.ok(machineStore.getBuildAccountSecret(account), 'setup stored the password where the launcher reads it');
 
-    const build = (pool) => buildInSandbox({
-        pool, workspaceRoot, staging: staging(),
-        // Chained, because a quoting mistake in the sandbox's command line
-        // turned `a && b` into the name of a program, and wrote no log.
-        installCmd: '', buildCmd: 'build.cmd && echo chained-after-build', outputDir: 'dist',
-        timeoutMs: 60000, runLauncher, scopeWorkspace
-    }).catch((e) => {
-        // The log is the only witness of where a build stopped.
-        let log = '(no build.log)';
-        try { log = fs.readFileSync(path.join(workspaceRoot, account, 'build.log'), 'utf8'); } catch { }
-        e.message += `\nbuild.log:\n${log}`;
-        throw e;
-    });
+    // The console is where the logs arrive now: they are read from
+    // `<account>.logs`, beside the workspace, and removed after the build.
+    let consoleLog = '';
+    const report = { stage() { }, log(s) { consoleLog += s; } };
+    const build = (pool, over = {}) => {
+        consoleLog = '';
+        return buildInSandbox(Object.assign({
+            pool, workspaceRoot, staging: staging(),
+            // Chained, because a quoting mistake in the sandbox's command line
+            // turned `a && b` into the name of a program, and wrote no log.
+            installCmd: '', buildCmd: 'build.cmd && echo chained-after-build', outputDir: 'dist',
+            timeoutMs: 60000, runLauncher, scopeWorkspace, report
+        }, over)).catch((e) => {
+            // The log is the only witness of where a build stopped.
+            e.message += `\nconsole:\n${consoleLog}`;
+            throw e;
+        });
+    };
 
     await t.test('builds as the account, twice in a row', async () => {
         // Twice because the second is the one that failed: the first build
         // used to delete the folder setup had scoped, and make it again without.
         for (const run of [1, 2]) {
             const out = await build(createPool([account]));
-            const log = fs.readFileSync(path.join(path.dirname(out), 'build.log'), 'utf8');
+            const log = consoleLog;
+            assert.deepStrictEqual(fs.readdirSync(`${path.dirname(out)}.logs`), [], 'the logs outlived the build');
+            assert.ok(!fs.readdirSync(path.dirname(out)).some((n) => /\.log$/.test(n)), 'a log was written in the workspace');
             const who = fs.readFileSync(path.join(out, 'who.txt'), 'utf8').trim().toLowerCase();
             assert.ok(who.endsWith(`\\${account}`), `run ${run} ran as "${who}", not as ${account}. build.log:\n${log}`);
             assert.match(log, /built-by-sandbox/, 'what the build printed reaches build.log');
@@ -217,6 +224,61 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
             child.kill();
             await gone;
         }
+    });
+
+    // The build account has Modify, not full control, and OWNER RIGHTS takes
+    // the owner's access-list right away: a build cannot open its workspace,
+    // nor a file it just made, to anyone else.
+    await t.test('a build cannot open its folders to another account, and the next build finds only the four principals', async () => {
+        await assert.rejects(build(createPool([account]), { installCmd: 'icacls %CD% /grant *S-1-1-0:(OI)(CI)F' }),
+            (e) => e.code === 'build_failed', 'icacls on the workspace succeeded as the build account');
+        await assert.rejects(build(createPool([account]), { installCmd: 'echo x>made.txt && icacls made.txt /grant *S-1-1-0:F' }),
+            (e) => e.code === 'build_failed', 'icacls on a file the build made succeeded');
+        await build(createPool([account]));
+        const keyAcl = require('../keyAcl');
+        const ancestorAcl = require('../ancestorAcl');
+        const sid = await ancestorAcl.accountSid(account);
+        for (const dir of [path.join(workspaceRoot, account), path.join(workspaceRoot, `${account}.home`)]) {
+            const sids = keyAcl.daclEntries(dir).map((e) => e.sid).sort();
+            assert.deepStrictEqual(sids, ['S-1-3-4', 'S-1-5-18', 'S-1-5-32-544', sid].sort(), `${dir}: ${JSON.stringify(keyAcl.daclEntries(dir))}`);
+        }
+    });
+
+    // The profile folders are the account's to make again: the backend no
+    // longer makes them for it, as SYSTEM, in a folder the account writes.
+    await t.test('a build that deletes its TEMP still has one for its next command', async () => {
+        await build(createPool([account]), { installCmd: 'rd /s /q "%TEMP%"', buildCmd: 'echo x>"%TEMP%\\t.txt" && build.cmd' });
+    });
+
+    await t.test('a build whose command changes no error level succeeds and writes its line', async () => {
+        const out = await build(createPool([account]), { buildCmd: 'echo no-build-here', outputDir: '' });
+        assert.ok(out);
+        assert.match(consoleLog, /no-build-here/);
+    });
+
+    // Removing a folder as the account that wrote it, as a deleted project
+    // does: `rd /s /q` removes a junction it meets and leaves what it names.
+    await t.test('runAsAccount removes a folder as the account and leaves a witness behind a junction', async (st) => {
+        const { runAsAccount } = require('../build/launcher');
+        const H = require('./helpers/reparse');
+        const base = path.join(process.env.ProgramData, `aegis-it-purge-${suffix}`);
+        const target = path.join(base, 'data');
+        const witness = path.join(base, 'witness');
+        fs.mkdirSync(path.join(target, 'sub'), { recursive: true });
+        fs.mkdirSync(witness);
+        fs.writeFileSync(path.join(witness, 'keep.txt'), 'k');
+        fs.writeFileSync(path.join(target, 'sub', 'f.txt'), 'f');
+        st.after(() => H.removeNoFollow(base));
+        const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+        const sid = await require('../ancestorAcl').accountSid(account);
+        execFileSync(icacls, [target, '/grant', `*${sid}:(OI)(CI)(M)`, '/L', '/Q']);
+        H.junction(path.join(target, 'sub', 'J'), witness);
+        const before = H.saveDacl(witness, { tree: true });
+        await runAsAccount({ account, target, logDir: path.join(base, 'purge-logs') });
+        assert.strictEqual(fs.existsSync(target), false, 'the account could not remove its folder');
+        assert.ok(fs.existsSync(path.join(witness, 'keep.txt')), 'rd went through the junction');
+        assert.strictEqual(H.saveDacl(witness, { tree: true }), before);
+        assert.deepStrictEqual(fs.readdirSync(path.join(base, 'purge-logs')), []);
     });
 
     await t.test('a wrong stored password fails as the sandbox, names the Windows error, and takes the slot out', async () => {

@@ -435,28 +435,186 @@ test('a build whose command needs a runtime the host lacks stops with runtime_mi
     }
 });
 
-test('scopeWorkspace keeps its workspace ACL, then lets the account cross the parents of that workspace', async () => {
-    const { scopeWorkspace } = require('../build/builder');
-    const calls = [];
-    await scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
-        platform: 'win32',
-        run: (args) => { calls.push(['icacls', args]); },
-        traverse: async (targets, account) => { calls.push(['traverse', targets, account]); }
-    });
-    assert.deepStrictEqual(calls, [
-        ['icacls', ['Z:\\aegis-test\\deploy-build\\acct-a', '/inheritance:r',
-            '/grant:r', 'acct-a:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q']],
-        ['traverse', ['Z:\\aegis-test\\deploy-build\\acct-a'], 'acct-a']
-    ]);
-});
-
 test('a parent the account cannot be let through is a slot fault, like a workspace it cannot be given', async () => {
     const { scopeWorkspace } = require('../build/builder');
     await assert.rejects(
         scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
             platform: 'win32',
-            run: () => {},
+            acl: { daclMatches: () => true, exactDacl: () => { } },
+            sidOf: async () => 'S-1-5-21-9-9-9-1010',
             traverse: async () => { throw Object.assign(new Error('Access is denied.'), { code: 'traverse_acl_failed' }); }
         }),
         (e) => e.code === 'sandbox_unavailable' && e.sandboxStart === true && /Access is denied/.test(e.message));
+});
+
+test('an account Windows does not know is a slot fault', async () => {
+    const { scopeWorkspace } = require('../build/builder');
+    await assert.rejects(
+        scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
+            platform: 'win32',
+            acl: { daclMatches: () => true, exactDacl: () => { } },
+            sidOf: async () => { throw Object.assign(new Error('cannot find the local account acct-a'), { code: 'traverse_acl_failed' }); },
+            traverse: async () => { }
+        }),
+        (e) => e.code === 'sandbox_unavailable' && e.sandboxStart === true);
+});
+
+/*
+ * What the backend does as SYSTEM with a build account's folders happens only
+ * once the account's processes are gone, and leaves the account no right to
+ * open them to anyone else.
+ */
+
+const { EventEmitter } = require('events');
+const launcher = require('../build/launcher');
+const builder = require('../build/builder');
+const { scopeWorkspace } = builder;
+const { requireRealFs } = require('./helpers/realFs');
+const H = require('./helpers/reparse');
+
+test('a cancelled build keeps its account until pwsh has exited', async () => {
+    const staging = tmpStaging({ 'package.json': '{}' });
+    const root = tmpRoot();
+    const pool = createPool(['acct-a']);
+    let pwshAlive = true;
+    const releasedWhileAlive = [];
+    const release = pool.release;
+    pool.release = (a) => { if (pwshAlive) releasedWhileAlive.push(a); return release(a); };
+    const abort = Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    // The real launcher, with pwsh replaced: the abort reaches the callback at
+    // once, and pwsh exits 200 ms later.
+    const execFile = (file, args, options, cb) => {
+        const child = new EventEmitter();
+        child.pid = 1;
+        setImmediate(() => cb(abort, '', ''));
+        setTimeout(() => { pwshAlive = false; child.emit('exit', null, 'SIGTERM'); }, 200);
+        return child;
+    };
+    await assert.rejects(buildInSandbox({
+        pool, workspaceRoot: root, staging, buildCmd: 'build', outputDir: '.', timeoutMs: 1000,
+        runLauncher: (o) => launcher.runLauncher(o, { execFile, secretFor: () => 'x' })
+    }), (e) => e.code === 'ABORT_ERR');
+    assert.deepStrictEqual(releasedWhileAlive, [], 'the account went back to the pool while pwsh still ran');
+    assert.strictEqual(pool.freeCount(), 1);
+});
+
+test('the build logs are in a folder of their own beside the workspace, one pair per build, gone after it', async () => {
+    const staging = tmpStaging({ 'package.json': '{}' });
+    const root = tmpRoot();
+    const logs = path.join(root, 'acct-a.logs');
+    fs.mkdirSync(logs);
+    // What a previous build left behind: longer than what this one writes.
+    fs.writeFileSync(path.join(logs, 'stale-install.log'), 'PREVIOUS-BUILD-SECRET '.repeat(50));
+    fs.writeFileSync(path.join(logs, 'stale-build.log'), 'PREVIOUS-BUILD-SECRET '.repeat(50));
+    const lines = [];
+    const seen = [];
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging,
+        installCmd: 'npm ci', buildCmd: 'npm run build', outputDir: '.', timeoutMs: 1000,
+        report: { stage() { }, log: (t) => lines.push(t) },
+        runLauncher: async (o) => {
+            seen.push(o);
+            assert.deepStrictEqual(fs.readdirSync(logs), [], 'the logs of an earlier build were still there');
+            fs.writeFileSync(o.installLog, 'installed\n');
+            fs.writeFileSync(o.buildLog, 'built\n');
+        }
+    });
+    const o = seen[0];
+    assert.strictEqual(path.dirname(o.installLog), logs);
+    assert.strictEqual(path.dirname(o.buildLog), logs);
+    assert.match(path.basename(o.installLog), /^[0-9a-f]{32}-install\.log$/);
+    assert.match(path.basename(o.buildLog), /^[0-9a-f]{32}-build\.log$/);
+    assert.strictEqual(path.basename(o.buildLog).slice(0, 32), path.basename(o.installLog).slice(0, 32));
+    assert.strictEqual(lines.join(''), 'installed\nbuilt\n');
+    assert.ok(!lines.join('').includes('PREVIOUS-BUILD-SECRET'));
+    assert.deepStrictEqual(fs.readdirSync(logs), [], 'the logs outlived the build');
+    assert.ok(!fs.readdirSync(path.join(root, 'acct-a')).some((n) => /\.log$/.test(n)), 'a log is in the workspace, which is served');
+});
+
+test('a build that fails still shows its log, and still removes it', async () => {
+    const staging = tmpStaging({ 'package.json': '{}' });
+    const root = tmpRoot();
+    const lines = [];
+    await assert.rejects(buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging,
+        buildCmd: 'npm run build', outputDir: '.', timeoutMs: 1000,
+        report: { stage() { }, log: (t) => lines.push(t) },
+        runLauncher: async (o) => {
+            fs.writeFileSync(o.buildLog, 'error: half a line');
+            throw Object.assign(new Error('Command failed'), { code: 1 });
+        }
+    }), (e) => e.code === 'build_failed');
+    assert.strictEqual(lines.join(''), 'error: half a line');
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, 'acct-a.logs')), []);
+});
+
+test('scopeWorkspace gives the account modify and OWNER RIGHTS, by SID, only when the list is not already that', async () => {
+    const calls = [];
+    const acl = {
+        exact: false,
+        daclMatches(dir, entries) { calls.push(['matches', dir, entries]); return this.exact; },
+        exactDacl(dir, entries) { calls.push(['exact', dir, entries]); }
+    };
+    const deps = { platform: 'win32', acl, sidOf: async (a) => (a === 'acct-a' ? 'S-1-5-21-9-9-9-1010' : null), traverse: async (t, a) => calls.push(['traverse', t, a]) };
+    const order = [];
+    await scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', Object.assign({ beforeReplace: async () => order.push('emptied') }, deps));
+    const entries = [
+        { sid: 'S-1-5-18', rights: 'F' }, { sid: 'S-1-5-32-544', rights: 'F' },
+        { sid: 'S-1-5-21-9-9-9-1010', rights: 'M' }, { sid: 'S-1-3-4', rights: 'M' }
+    ];
+    assert.deepStrictEqual(calls, [
+        ['matches', 'Z:\\aegis-test\\deploy-build\\acct-a', entries],
+        ['exact', 'Z:\\aegis-test\\deploy-build\\acct-a', entries],
+        ['traverse', ['Z:\\aegis-test\\deploy-build\\acct-a'], 'acct-a']
+    ]);
+    assert.deepStrictEqual(order, ['emptied']);
+    calls.length = 0;
+    acl.exact = true;
+    await scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', Object.assign({ beforeReplace: async () => order.push('again') }, deps));
+    assert.deepStrictEqual(calls.map((c) => c[0]), ['matches', 'traverse']);
+    assert.deepStrictEqual(order, ['emptied'], 'emptied although the list was exact');
+});
+
+test('real icacls: a build account that opened its folders to everyone gets them back closed, its profile emptied once', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const me = H.currentSid();
+    const GUESTS = 'S-1-5-32-546';
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const workspace = path.join(root, 'acct-a');
+    const home = `${workspace}.home`;
+    const cache = path.join(home, 'AppData', 'Local', 'npm-cache', 'witness');
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(path.dirname(cache), { recursive: true });
+    fs.writeFileSync(cache, 'cached');
+    // What a build account could do before: it had full control.
+    for (const d of [workspace, home]) {
+        H.icacls([d, '/grant', '*S-1-1-0:(OI)(CI)F', '/Q']);
+        H.icacls([d, '/deny', '*S-1-5-18:(OI)(CI)(WD)', '/Q']);
+    }
+    const replaced = [];
+    const acl = Object.assign({}, require('../keyAcl'), {
+        exactDacl(dir, entries) { replaced.push(dir); return require('../keyAcl').exactDacl(dir, entries); }
+    });
+    // This user keeps full control, or it could not clean up; "the account"
+    // is Guests, an existing SID that is not this user.
+    const scope = (dir, account, o) => scopeWorkspace(dir, account, Object.assign({}, o, {
+        acl, sidOf: async () => GUESTS, traverse: async () => { }, principals: [{ sid: me, rights: 'F' }]
+    }));
+    const build = () => buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope, runLauncher: async () => { }
+    });
+    await build();
+    for (const d of [workspace, home]) {
+        const [line] = H.daclLines(H.saveDacl(d));
+        assert.doesNotMatch(line, /;WD\)|\(D;/, `${d}: ${line}`);
+    }
+    assert.strictEqual(fs.existsSync(cache), false, 'the profile was not emptied under a list the account had changed');
+    fs.mkdirSync(path.dirname(cache), { recursive: true });
+    fs.writeFileSync(cache, 'cached');
+    replaced.length = 0;
+    await build();
+    assert.ok(fs.existsSync(cache), 'the profile was emptied although its list was exact');
+    assert.deepStrictEqual(replaced, [], 'a list already exact was set again');
 });
