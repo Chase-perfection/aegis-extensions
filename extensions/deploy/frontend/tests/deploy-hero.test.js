@@ -126,3 +126,38 @@ test('with an App registered, the empty state says how to deploy the first site'
     await close();
   }
 });
+
+// A member on a host where Deploy is switched off: the status is refused to
+// them (403) and the project list answers 503 deploy_not_enabled. The page used
+// to read only `projects` from that answer and drew an empty grid with no
+// reason. The hero says the service is off, and offers nothing to click.
+test('a member on a host with Deploy switched off is told so, not shown an empty list', async () => {
+  const { page, close } = await openPage(
+    browser, server.url + '/pages/deploy.html', {
+      '/api/deploy/status': { $status: 403, success: false, error: 'forbidden' },
+      '/api/deploy/projects': { $status: 503, success: false, error: 'deploy_not_enabled' }
+    });
+  try {
+    await page.waitForSelector('#deploy-hero:not([hidden])');
+    const hero = await page.evaluate(function () {
+      var title = document.getElementById('deploy-hero-title');
+      var primary = document.getElementById('deploy-hero-primary');
+      var secondary = document.getElementById('deploy-hero-secondary');
+      var steps = document.getElementById('deploy-hero-steps');
+      return {
+        titleKey: title.getAttribute('data-i18n'),
+        bodyKey: document.getElementById('deploy-hero-body').getAttribute('data-i18n'),
+        primaryShown: !!(primary && !primary.hidden),
+        secondaryShown: !!(secondary && !secondary.hidden),
+        stepsShown: !!(steps && !steps.hidden)
+      };
+    });
+    assert.strictEqual(hero.titleKey, 'deploy_hero_title_off');
+    assert.strictEqual(hero.bodyKey, 'deploy_hero_body_off');
+    assert.strictEqual(hero.primaryShown, false, 'nothing to click: the reader cannot switch Deploy on');
+    assert.strictEqual(hero.secondaryShown, false);
+    assert.strictEqual(hero.stepsShown, false);
+  } finally {
+    await close();
+  }
+});
