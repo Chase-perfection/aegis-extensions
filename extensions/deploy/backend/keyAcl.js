@@ -357,4 +357,148 @@ function resetChildren(dir, { run = defaultRun, platform = process.platform } = 
     }
 }
 
-module.exports = { protect, protectDir, takeOwnership, resetChildren, assertNoLinks, SYSTEM_SID, untrustedEntries };
+/*
+ * Reading and replacing the access list of a folder a sandbox account works
+ * in. Same reader as the key above (`/save` as SDDL, by SID, System32), with
+ * `/L` on every call: the folder named is the one read or changed, never what
+ * a link in its place points at. A list that cannot be read is an error and
+ * never "no entry", so a caller that grants only when an entry is missing
+ * refuses instead.
+ */
+
+/** The rights a folder entry is granted with, as icacls writes them and as their mask. */
+const RIGHTS = {
+    F: { token: 'F', mask: 0x1f01ff },
+    M: { token: 'M', mask: 0x1301bf },
+    RX: { token: 'RX', mask: 0x1200a9 }
+};
+
+/** SDDL access right tokens for files and folders. */
+const SDDL_RIGHTS = {
+    GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000,
+    FA: 0x1f01ff, FR: 0x120089, FW: 0x120116, FX: 0x1200a0,
+    SD: 0x10000, RC: 0x20000, WD: 0x40000, WO: 0x80000,
+    CC: 0x1, DC: 0x2, LC: 0x4, SW: 0x8, RP: 0x10, WP: 0x20, DT: 0x40, LO: 0x80, CR: 0x100
+};
+
+function sddlMask(text) {
+    if (/^0x[0-9a-f]+$/i.test(text)) return parseInt(text, 16);
+    const tokens = text.match(/../g) || [];
+    if (!tokens.length || tokens.join('') !== text) return NaN;
+    let mask = 0;
+    for (const t of tokens) {
+        if (!Object.hasOwn(SDDL_RIGHTS, t)) return NaN;
+        mask = (mask | SDDL_RIGHTS[t]) >>> 0;
+    }
+    return mask;
+}
+
+/** `{ protected, entries }` of the DACL of `target`. Throws `key_acl_failed`. */
+function readDacl(target, run) {
+    const line = daclLine(saveSddl(target, run));
+    const flags = (/^D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)/.exec(line)[1].match(/P|AI|AR|NO_ACCESS_CONTROL/g)) || [];
+    const found = [...line.matchAll(/\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)/g)];
+    if (found.length !== (line.match(/\(/g) || []).length) throw fail(`${target} holds an entry this reader cannot name: ${line}`);
+    let own = null;
+    const entries = found.map((m) => {
+        const [, type, flagText, maskText, , , who] = m;
+        let sid = /^S-1-[0-9-]+$/.test(who) ? who : (Object.hasOwn(SDDL_ALIASES, who) ? SDDL_ALIASES[who] : undefined);
+        if (!sid) {
+            // A host-relative alias can only be the service account itself
+            // (the built-in Administrator, read back as LA): see ownAlias.
+            if (own === null) {
+                const me = currentSid(run);
+                own = { alias: ownAlias(me, target, run), sid: me };
+            }
+            if (own.alias && own.alias === who) sid = own.sid;
+        }
+        const mask = sddlMask(maskText);
+        if (!sid || (type !== 'A' && type !== 'D') || Number.isNaN(mask)) {
+            throw fail(`${target} holds an entry this reader cannot name: ${m[0]}`);
+        }
+        return { type, flags: flagText.match(/../g) || [], mask, sid };
+    });
+    return { protected: flags.includes('P'), entries };
+}
+
+/**
+ * Every entry of the DACL of `target`: `{ type: 'A' | 'D', flags, mask, sid }`,
+ * aliases resolved to SIDs. An entry it cannot name (conditional, object, an
+ * alias it does not know) throws `key_acl_failed`.
+ */
+function daclEntries(target, { run = defaultRun } = {}) {
+    return readDacl(target, run).entries;
+}
+
+/**
+ * Whether `target` holds an explicit, inheritable (`(OI)(CI)`) allow for `sid`
+ * with at least `right` ('F', 'M' or 'RX'). Throws when the list cannot be
+ * read: the caller refuses rather than grants.
+ */
+function hasExplicitGrant(target, sid, right, { run = defaultRun } = {}) {
+    const need = RIGHTS[right].mask;
+    return readDacl(target, run).entries.some((e) => e.type === 'A' && e.sid === sid
+        && e.flags.includes('OI') && e.flags.includes('CI') && !e.flags.includes('ID') && !e.flags.includes('IO')
+        && ((e.mask & need) >>> 0) === need);
+}
+
+function grantFor(e) {
+    return `*${e.sid}:${e.inherit === false ? '' : '(OI)(CI)'}${RIGHTS[e.rights].token}`;
+}
+
+/** Whether `dacl` is protected and holds exactly `entries`, explicit, at their masks. */
+function isExact(dacl, entries) {
+    if (!dacl.protected || dacl.entries.length !== entries.length) return false;
+    return entries.every((want) => dacl.entries.some((e) => e.type === 'A' && e.sid === want.sid
+        && e.mask === RIGHTS[want.rights].mask
+        && e.flags.slice().sort().join() === (want.inherit === false ? '' : 'CI,OI')));
+}
+
+/**
+ * Gives `target` exactly `entries` (`[{ sid, rights: 'F' | 'M' | 'RX',
+ * inherit = true }]`) and nothing else: inheritance cut, the grants replaced,
+ * every other allow and every deny removed by SID, then read back. Anything
+ * left throws `key_acl_failed`. Inheritance carries the result to what the
+ * folder holds, and never through a link in it.
+ */
+function exactDacl(target, entries, { run = defaultRun } = {}) {
+    try {
+        run('icacls', [target, '/inheritance:r', '/grant:r', ...entries.map(grantFor), '/L']);
+    } catch (e) {
+        throw fail(`icacls could not set the access list of ${target}`, stderrOf(e));
+    }
+    const wanted = new Set(entries.map((e) => e.sid));
+    const dacl = readDacl(target, run);
+    const allow = [...new Set(dacl.entries.filter((e) => e.type === 'A' && !wanted.has(e.sid)).map((e) => e.sid))];
+    const deny = [...new Set(dacl.entries.filter((e) => e.type === 'D').map((e) => e.sid))];
+    try {
+        if (allow.length) run('icacls', [target, '/remove:g', ...allow.map((s) => `*${s}`), '/L']);
+        if (deny.length) run('icacls', [target, '/remove:d', ...deny.map((s) => `*${s}`), '/L']);
+    } catch (e) {
+        throw fail(`icacls could not remove foreign entries on ${target}`, stderrOf(e));
+    }
+    if (!isExact(readDacl(target, run), entries)) {
+        let left = '';
+        try { left = ` (left: ${daclLine(saveSddl(target, run))})`; } catch (_) { /* the message is enough */ }
+        throw fail(`${target} does not hold exactly the entries it was given${left}`);
+    }
+}
+
+/** Whether `target` already holds exactly `entries`. A list that cannot be read does not. */
+function daclMatches(target, entries, { run = defaultRun } = {}) {
+    try {
+        return isExact(readDacl(target, run), entries);
+    } catch (_) {
+        return false;
+    }
+}
+
+/** SID of the account this process runs as. */
+function serviceSid({ run = defaultRun } = {}) {
+    return currentSid(run);
+}
+
+module.exports = {
+    protect, protectDir, takeOwnership, resetChildren, assertNoLinks, SYSTEM_SID, ADMINISTRATORS_SID, untrustedEntries,
+    daclEntries, hasExplicitGrant, exactDacl, daclMatches, serviceSid
+};
