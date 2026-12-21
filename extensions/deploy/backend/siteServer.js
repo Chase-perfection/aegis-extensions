@@ -709,8 +709,12 @@ function handle(req, res, ctx) {
  * Throws rather than returning null when a path will not read, or when what it
  * reads is not a usable certificate and key. The caller turns that into a site
  * that does not start: see `startSiteFor`.
+ *
+ * `opts.protectKey`, when given, restricts the key once it has passed every
+ * check and before it is read (`confineTls`). A key it cannot restrict throws
+ * `tls_key_protect_failed`.
  */
-function tlsOptionsFor(project, tenantPaths) {
+function tlsOptionsFor(project, tenantPaths, opts) {
     const t = project && project.tls;
     if (!t || t.enabled !== true) return null;
     if (!t.certFile || !t.keyFile) {
@@ -719,8 +723,13 @@ function tlsOptionsFor(project, tenantPaths) {
     }
     // Read now, not at first request: a bad path must fail at startup where the
     // operator is looking, not on the first visitor.
-    const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile });
+    const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile },
+        opts && opts.protectKey ? { protectKey: opts.protectKey } : undefined);
     if (!v.ok) {
+        if (v.reason === 'unprotected') {
+            throw Object.assign(new Error('the HTTPS key could not be restricted to the service'),
+                { code: 'tls_key_protect_failed' });
+        }
         if (v.reason === 'unreadable') {
             throw Object.assign(new Error(`the HTTPS ${v.field === 'keyFile' ? 'key' : 'certificate'} could not be read`),
                 { code: v.errno || 'ENOENT' });
@@ -810,6 +819,9 @@ function isServing(slug, projectId) {
  * A site whose certificate or key is outside its tenant folder: one line, no
  * path in it, and no listener of either kind.
  */
+/** Restricts an operator's key to the service. Looked up on each call so the tests can replace it. */
+const protectOwnKey = (file) => require('./keyAcl').protect(file);
+
 function refuseOutside(slug, projectId) {
     console.error(`[Deploy] ${slug}: ${projectId} HTTPS certificate outside the tenant folder, site not started`);
     return null;
@@ -876,9 +888,17 @@ function startSiteFor({ slug, tenantPaths, project }) {
 
     let tlsOptions;
     try {
-        tlsOptions = tlsOptionsFor(project, tenantPaths);
+        // The operator's own key is restricted again on every start: a renewal
+        // writes a new file, which inherits the folder's ACL, and a pair saved
+        // before keys were restricted was never restricted at all.
+        const own = project.tls && project.tls.generated !== true;
+        tlsOptions = tlsOptionsFor(project, tenantPaths, own ? { protectKey: protectOwnKey } : undefined);
     } catch (e) {
         if (e.code === 'tls_path_outside_tenant') return refuseOutside(slug, project.id);
+        if (e.code === 'tls_key_protect_failed') {
+            console.error(`[Deploy] ${slug}: ${project.id} HTTPS key could not be restricted to the service, site not started`);
+            return null;
+        }
         console.error(`[Deploy] ${k}: HTTPS is on but the certificate could not be loaded, site not started: ${e.message}`);
         return null;
     }

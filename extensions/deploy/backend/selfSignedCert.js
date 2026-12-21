@@ -511,13 +511,17 @@ function needsRenewal(tenantPaths, certFile, caCert, now = Date.now()) {
  * switched on or saved.
  *
  * A new pair is written under fresh names and renamed over the old ones, so a
- * hard link to the old files never reaches the new ones.
+ * hard link to the old files never reaches the new ones. A generated pair that
+ * is refused when opened, while its record still names the place Aegis writes
+ * it, is made again rather than refused: a site of another tenant that links to
+ * it does not keep this one down. Anywhere else, it is refused as above.
  */
 function ensureFor(tenantPaths, project, { gated = false, want = false, extraNames = [], protectKey = defaultProtect, save } = {}) {
     const t = project.tls || {};
     if (t.enabled !== true && !gated && !want) return false;
     const named = !!(t.certFile && t.keyFile);
     const switchingOnOwn = named && t.generated !== true && t.enabled !== true;
+    let regenerate = false;
     if (named) {
         const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile },
             switchingOnOwn ? { protectKey } : undefined);
@@ -526,7 +530,13 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
                 { code: 'tls_key_protect_failed' });
         }
         if (!v.ok && v.reason !== 'unreadable') {
-            throw Object.assign(new Error('TLS path outside the tenant folder'), { code: 'tls_path_outside_tenant' });
+            if (!atGeneratedPlace(tenantPaths, project.id, t)) {
+                throw Object.assign(new Error('TLS path outside the tenant folder'), { code: 'tls_path_outside_tenant' });
+            }
+            // Refused once opened (a second name, most likely), at the very
+            // names Aegis writes its pair under: made again below, by rename,
+            // which leaves the other name with the old files only.
+            regenerate = true;
         }
     }
     if (named && t.generated !== true) {
@@ -536,7 +546,7 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
         return true;
     }
     const ca = loadOrCreateCa(tenantPaths, { protectKey });
-    if (named && !needsRenewal(tenantPaths, t.certFile, ca.cert)) {
+    if (named && !regenerate && !needsRenewal(tenantPaths, t.certFile, ca.cert)) {
         if (t.enabled === true) return false;
         project.tls = Object.assign({}, t, { enabled: true });
         if (save) save(project);
@@ -554,6 +564,23 @@ function ensureFor(tenantPaths, project, { gated = false, want = false, extraNam
     project.tls = { enabled: true, certFile, keyFile, generated: true };
     if (save) save(project);
     return true;
+}
+
+/**
+ * Whether the record `t` is a generated pair at the names Aegis gives one, in
+ * a folder that really is inside the tenant and outside the site folders: the
+ * only place `ensureFor` may write over on its own.
+ */
+function atGeneratedPlace(tenantPaths, id, t) {
+    if (t.generated !== true || !id) return false;
+    const dir = certsDir(tenantPaths);
+    const same = (a, b) => {
+        const x = path.resolve(String(a));
+        return process.platform === 'win32' ? x.toLowerCase() === b.toLowerCase() : x === b;
+    };
+    if (!same(t.certFile, path.join(dir, `${id}.crt`)) || !same(t.keyFile, path.join(dir, `${id}.key`))) return false;
+    const v = confineTls(tenantPaths, { certFile: t.certFile, keyFile: t.keyFile }, { read: false });
+    return v.ok || v.reason === 'unreadable';
 }
 
 module.exports = {
