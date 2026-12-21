@@ -153,9 +153,8 @@ test('the workspace folder itself survives the wipe, so the ACL setup gave it is
     assert.strictEqual(fs.statSync(workspace, { bigint: true }).ino, before,
         'the folder must be emptied, not deleted and made again');
     assert.ok(!fs.existsSync(path.join(workspace, 'old')));
-    // The home holds at most `AppData`, the parent of the package caches that
-    // `emptyHome` keeps; nothing else of a previous build is in it.
-    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 1]],
+    // A new home is scoped while empty: its folders are made after its list.
+    assert.deepStrictEqual(scoped, [[workspace, 'acct-a', 0], [`${workspace}.home`, 'acct-a', 0]],
         'permissions are reset on the empty workspace before the copy, and on the home beside it');
 });
 
@@ -671,4 +670,31 @@ test('an empty folder is not emptied again: no logon of the account', async () =
     assert.deepStrictEqual(launched, []);
     assert.ok(fs.existsSync(dir));
     fs.rmdirSync(dir);
+});
+
+// On a host's first build the profile does not exist yet. The folders the
+// backend makes in it (AppData, AppData\Local...) come after its list is set:
+// made before, they were the backend's own, the account could not remove
+// them, and its first build refused its slot.
+test('a first build gives the new profile its list while empty, then makes its folders', async () => {
+    const root = tmpRoot();
+    const home = path.join(root, 'acct-a.home');
+    const replaced = [];
+    const acl = {
+        daclMatches: (dir) => dir !== home || replaced.includes(home),
+        exactDacl: (dir) => replaced.push(dir) && dir === home && assert.deepStrictEqual(fs.readdirSync(dir), [], 'the list was set on a profile already holding folders')
+    };
+    const scope = (dir, account, o) => scopeWorkspace(dir, account, Object.assign({}, o, {
+        platform: 'win32', acl, sidOf: async () => 'S-1-5-21-9-9-9-1010', traverse: async () => { }
+    }));
+    const purged = [];
+    await buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope,
+        // The account can remove nothing the backend made.
+        runLauncher: async (o) => { if (o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET) purged.push(o.buildEnv.AEGIS_PURGE_TARGET); }
+    });
+    assert.deepStrictEqual(purged, [], 'an account logon to empty a profile nobody wrote');
+    assert.ok(replaced.includes(home));
+    assert.ok(fs.existsSync(path.join(home, 'AppData', 'Local')), 'the profile folders were not made');
 });
