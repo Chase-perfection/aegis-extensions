@@ -124,9 +124,13 @@ namespace AegisBuild {
 }
 '@
 
-# 64 processes (a package manager's install tree can fork many), 2 GiB -- both
-# generous but real caps, so a runaway build cannot take the host down.
-$job = [AegisBuild.JobObject]::CreateCappedJob(64, 2GB)
+# The Job Object of the command running now, made by Invoke-Capped: one per
+# command. A process started with a token is already in a job of the Secondary
+# Logon service when it is put in ours, so ours ends up nested under that job,
+# and the next command, in a job of its own from the service, was refused with
+# error 5. 64 processes (a package manager's install tree can fork many), 2 GiB
+# -- both generous but real caps, so a runaway build cannot take the host down.
+$job = $null
 
 # Logon as a batch job, a suspended start and the Job Object before the first
 # instruction: see SandboxProcess.cs for why Process.Start could not do this.
@@ -162,6 +166,7 @@ function Invoke-Capped {
 
     $environment = Get-BuildEnvironment
 
+    $script:job = [AegisBuild.JobObject]::CreateCappedJob(64, 2GB)
     $proc = Start-AsBuildAccount -CommandLine $commandLine -Environment $environment -LogFile $LogFile
     try {
         if (-not $proc.Wait($TimeoutMs)) {
@@ -173,6 +178,8 @@ function Invoke-Capped {
         }
     } finally {
         $proc.Dispose()
+        # What the command left running in the background goes with it.
+        [AegisBuild.JobObject]::TerminateJobObject($script:job, 0) | Out-Null
     }
 }
 
@@ -181,5 +188,5 @@ try {
     Invoke-Capped -Command $BuildCmd -LogFile $BuildLog
     Write-Output 'OK'
 } finally {
-    [AegisBuild.JobObject]::TerminateJobObject($job, 0) | Out-Null
+    if ($job) { [AegisBuild.JobObject]::TerminateJobObject($job, 0) | Out-Null }
 }
