@@ -51,3 +51,7 @@ jobs:
           # and run the sandbox as it. The runner is admin and is discarded
           # after the job; the test skips everywhere this is not set.
           AEGIS_SANDBOX_IT: '1'
+          # The file system facts (ntfsFacts.test.js) may not skip here: a
+          # measurement skipped on the one host meant to run it would read as
+          # a green one (tests/helpers/realFs.js).
+          AEGIS_REQUIRE_REAL_FS: '1'
