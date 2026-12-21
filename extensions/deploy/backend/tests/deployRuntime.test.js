@@ -735,3 +735,20 @@ test('a stop nobody awaits keeps nothing once its process has exited', async () 
     assert.ok(runtime._stopping, 'no view of the stopped processes');
     assert.strictEqual(runtime._stopping.has('acme/leak'), false);
 });
+
+test('a stop is waited for thirty seconds by default', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const child = slowChild(60000);
+    child.kill = () => true;
+    runtime._running.set('acme/thirty', { slot: 0, port: 47293, child, account: 'run-a', startedAt: Date.now(), proxyKey: 'k' });
+    runtime.stop('acme', 'thirty');
+    let settled = null;
+    runtime.waitStopped('acme', 'thirty').then((r) => { settled = r; });
+    t.mock.timers.tick(29999);
+    await Promise.resolve();
+    assert.strictEqual(settled, null, 'given up before thirty seconds');
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.deepStrictEqual(settled, { timedOut: true });
+    runtime._stopping.delete('acme/thirty');
+});

@@ -162,3 +162,16 @@ test('lists with nothing in common exclude nothing', () => {
     assert.deepStrictEqual(pool.health().map((h) => h.ok), [null, null]);
     assert.deepStrictEqual(warned, []);
 });
+
+// The same Windows account written two ways is still one account: case, a
+// `.\` or a host prefix do not get a site account into the build pool.
+test('a shared account is recognised whatever its case or prefix', () => {
+    for (const shared of ['Aegis-Build-01', '.\\aegis-build-01', 'HOST01\\AEGIS-BUILD-01']) {
+        const pool = createPool(['aegis-build-01', 'aegis-build-02'], { shared: [shared] });
+        assert.strictEqual(pool.isExcluded('aegis-build-01'), true, shared);
+        assert.strictEqual(pool.isExcluded('aegis-build-02'), false, shared);
+    }
+    const mod = loadWith('aegis-build-01,aegis-build-02', '.\\AEGIS-BUILD-02');
+    assert.strictEqual(mod.defaultPool.isExcluded('aegis-build-02'), true);
+    assert.strictEqual(mod.warned.length, 1);
+});

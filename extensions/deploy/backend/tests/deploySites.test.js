@@ -337,3 +337,57 @@ test('a parked folder or a residue is never read as a project', () => {
     assert.strictEqual(PROJECT_ID_RE.test('.deleted-' + 'a'.repeat(32)), false);
     assert.strictEqual(PROJECT_ID_RE.test('.residue-' + 'a'.repeat(32)), false);
 });
+
+// A purge that cannot finish ends as a residue at the first failure (one
+// try): never a rejection the next sweep takes up every twenty seconds, with
+// a logon of the site account each time.
+for (const [what, over] of [
+    ['the account removal fails', { runAs: async () => { throw Object.assign(new Error('command exited 2'), { code: 2 }); } }],
+    ['the account SID cannot be found', { sidOf: async () => { throw new Error('no such account'); } }],
+    ['the access list cannot be read', { acl: Object.assign(fakeAcl({}), { daclEntries: () => { throw Object.assign(new Error('unreadable'), { code: 'key_acl_failed' }); } }) }]
+]) {
+    test(`a purge where ${what} leaves a residue, once`, async () => {
+        const { tenantPaths, sites } = tenantWith('stuck');
+        let parked = null;
+        projectStore.deleteProject(tenantPaths, 'stuck', { purge: (p) => { parked = p; } });
+        const r = await projectStore.purgeParked(parked, purgeDeps(over));
+        assert.ok(r.residue, JSON.stringify(r));
+        assert.deepStrictEqual(fs.readdirSync(sites).filter((n) => n.startsWith('.deleted-')), []);
+        assert.deepStrictEqual(projectStore.listResidues(tenantPaths), [path.basename(r.residue)]);
+    });
+}
+
+test('a project whose processes did not exit in time is left parked, untouched, for the next sweep', async () => {
+    const { tenantPaths } = tenantWith('alive');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'alive', { purge: (p) => { parked = p; } });
+    const deps = purgeDeps({ stopped: Promise.resolve({ timedOut: true }) });
+    const r = await projectStore.purgeParked(parked, deps);
+    assert.deepStrictEqual(r, { busy: true });
+    assert.deepStrictEqual(deps.ran, []);
+    assert.ok(fs.existsSync(path.join(parked, 'data', 'db.json')));
+});
+
+// The sweep waits again for the processes that outlived the first wait, and
+// does not purge under them: without that, a slow process turned every such
+// deletion into a residue.
+test('a sweep waits again for a project that was busy, and purges it once its processes are gone', async () => {
+    const { tenantPaths, sites } = tenantWith('slow');
+    let parked = null;
+    let alive = true;
+    const waits = [];
+    const waitAgain = () => { waits.push(alive); return Promise.resolve({ timedOut: alive }); };
+    projectStore.deleteProject(tenantPaths, 'slow', { purge: (p) => { parked = p; }, waitAgain });
+    const deps = purgeDeps({ stopped: Promise.resolve({ timedOut: true }), waitAgain });
+    assert.deepStrictEqual(await projectStore.purgeParked(parked, deps), { busy: true });
+    const sweep = purgeDeps();
+    await projectStore.resumePurges(tenantPaths, sweep);
+    assert.deepStrictEqual(sweep.ran, [], 'purged under a process still alive');
+    assert.ok(fs.existsSync(path.join(parked, 'data', 'db.json')));
+    alive = false;
+    await projectStore.resumePurges(tenantPaths, sweep);
+    assert.strictEqual(fs.existsSync(parked), false);
+    assert.deepStrictEqual(projectStore.listResidues(tenantPaths), []);
+    assert.deepStrictEqual(waits, [true, false]);
+    assert.deepStrictEqual(fs.readdirSync(sites).filter((n) => n.startsWith('.deleted-')), []);
+});
