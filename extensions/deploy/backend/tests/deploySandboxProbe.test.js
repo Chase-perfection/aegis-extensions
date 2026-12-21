@@ -106,7 +106,14 @@ test('a workspace whose list is not exact and holds a junction: the junction goe
     H.junction(path.join(workspace, 'node_modules'), w);
     const replaced = [];
     const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push([dir, fs.readdirSync(dir)]) };
-    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher: async () => { }, scopeWorkspace: scopedWith(acl) });
+    // The account's `rd /s /q`, played by a removal that never follows a link.
+    const purged = [];
+    const runLauncher = async (o) => {
+        const target = o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET;
+        if (target) { purged.push([o.account, target]); H.removeNoFollow(target); }
+    };
+    await probeAll({ pool: createPool(['a']), workspaceRoot: root, runLauncher, scopeWorkspace: scopedWith(acl) });
+    assert.deepStrictEqual(purged, [['a', workspace]], 'the workspace was not emptied as the account');
     assert.deepStrictEqual(replaced, [[workspace, []]]);
     assert.strictEqual(H.saveDacl(w, { tree: true }), before, 'the list went through the junction');
     assert.ok(fs.existsSync(path.join(w, 'sub', 'keep.txt')), 'the walk went through the junction');
@@ -153,4 +160,24 @@ test('a probe names its logs in the account logs folder, never in the workspace,
     }
     assert.deepStrictEqual(fs.readdirSync(logs), []);
     assert.deepStrictEqual(fs.readdirSync(path.join(root, 'a')), []);
+});
+
+test('a workspace with a link its account could not empty fails the probe, and gets no list', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const root = tmpRoot();
+    t.after(() => H.removeNoFollow(root));
+    const w = path.join(root, 'witness');
+    fs.mkdirSync(w);
+    const workspace = path.join(root, 'a');
+    fs.mkdirSync(workspace);
+    H.junction(path.join(workspace, 'node_modules'), w);
+    const replaced = [];
+    const acl = { daclMatches: () => false, exactDacl: (dir) => replaced.push(dir) };
+    const [r] = await probeAll({
+        pool: createPool(['a']), workspaceRoot: root, scopeWorkspace: scopedWith(acl),
+        runLauncher: async () => { }
+    });
+    assert.strictEqual(r.ok, false);
+    assert.deepStrictEqual(replaced, []);
+    assert.ok(fs.existsSync(path.join(workspace, 'node_modules')), 'the backend removed what the account left');
 });

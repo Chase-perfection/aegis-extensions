@@ -601,11 +601,21 @@ test('real icacls: a build account that opened its folders to everyone gets them
     const scope = (dir, account, o) => scopeWorkspace(dir, account, Object.assign({}, o, {
         acl, sidOf: async () => GUESTS, traverse: async () => { }, principals: [{ sid: me, rights: 'F' }]
     }));
+    // The removal as the account, played here by a removal that never
+    // follows a link (`rd /s /q` under the account's token on a host).
+    const purged = [];
+    const runLauncher = async (o) => {
+        const target = o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET;
+        if (!target) return;
+        purged.push([o.account, target]);
+        H.removeNoFollow(target);
+    };
     const build = () => buildInSandbox({
         pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
-        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope, runLauncher: async () => { }
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope, runLauncher
     });
     await build();
+    assert.deepStrictEqual(purged, [['acct-a', home]], 'the profile was not emptied as the account');
     for (const d of [workspace, home]) {
         const [line] = H.daclLines(H.saveDacl(d));
         assert.doesNotMatch(line, /;WD\)|\(D;/, `${d}: ${line}`);
@@ -617,4 +627,48 @@ test('real icacls: a build account that opened its folders to everyone gets them
     await build();
     assert.ok(fs.existsSync(cache), 'the profile was emptied although its list was exact');
     assert.deepStrictEqual(replaced, [], 'a list already exact was set again');
+    assert.strictEqual(purged.length, 1, 'emptied again although its list was exact');
+});
+
+// A profile whose list is not the one it was given may be open to other
+// accounts, which can still write it: the backend never walks it. The account
+// empties it; what is still there after is refused, and no list is set over
+// it (inheritance would carry the account's right to whatever it holds).
+test('a profile its account could not empty is refused, never walked by the backend, and gets no list', async () => {
+    const root = tmpRoot();
+    const home = path.join(root, 'acct-a.home');
+    fs.mkdirSync(path.join(home, 'AppData', 'Local', 'npm-cache'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'AppData', 'Local', 'npm-cache', 'held'), 'x');
+    const replaced = [];
+    const acl = {
+        daclMatches: (dir) => dir !== home,
+        exactDacl: (dir) => replaced.push(dir)
+    };
+    const scope = (dir, account, o) => scopeWorkspace(dir, account, Object.assign({}, o, {
+        platform: 'win32', acl, sidOf: async () => 'S-1-5-21-9-9-9-1010', traverse: async () => { }
+    }));
+    const purged = [];
+    await assert.rejects(buildInSandbox({
+        pool: createPool(['acct-a']), workspaceRoot: root, staging: tmpStaging({ 'index.html': 'x' }),
+        buildCmd: 'build', outputDir: '.', timeoutMs: 1000, scopeWorkspace: scope,
+        // The account's removal fails and leaves the file.
+        runLauncher: async (o) => {
+            if (o.buildEnv && o.buildEnv.AEGIS_PURGE_TARGET) {
+                purged.push(o.buildEnv.AEGIS_PURGE_TARGET);
+                throw Object.assign(new Error('command exited 2'), { code: 2 });
+            }
+        }
+    }), (e) => e.code === 'sandbox_unavailable' && /still holds AppData/.test(e.message));
+    assert.deepStrictEqual(purged, [home]);
+    assert.deepStrictEqual(replaced, [], 'a list was set over what the account left');
+    assert.ok(fs.existsSync(path.join(home, 'AppData', 'Local', 'npm-cache', 'held')), 'the backend walked the profile');
+});
+
+test('an empty folder is not emptied again: no logon of the account', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-empty-'));
+    const launched = [];
+    await builder.emptyAsAccount(dir, 'acct-a', { launch: async (o) => launched.push(o), logDir: path.join(dir, '..') });
+    assert.deepStrictEqual(launched, []);
+    assert.ok(fs.existsSync(dir));
+    fs.rmdirSync(dir);
 });
