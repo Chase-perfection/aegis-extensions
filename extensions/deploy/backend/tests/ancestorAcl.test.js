@@ -64,13 +64,52 @@ function available(file, args) {
     }
 }
 
+/** Windows PowerShell 5.1 on `script`, the folders in `PROBE_DIRS`, one a line. */
+function powershell(script, dirs) {
+    return execFileSync(system32('WindowsPowerShell\\v1.0\\powershell.exe'),
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        { encoding: 'utf8', env: Object.assign({}, process.env, { PROBE_DIRS: dirs.join('\n') }), windowsHide: true });
+}
+
+const SYSTEM_ONLY = 'D:P(A;;FA;;;SY)';
+
+/**
+ * `sddl` as the whole DACL of each folder, owner untouched. Cutting
+ * inheritance is not enough: a folder made under a parent that hands nothing
+ * down is born with the creator's default DACL as entries of its own, which
+ * `/inheritance:r` keeps, and then the account is named on every parent.
+ */
+function setDacl(dirs, sddl) {
+    powershell([
+        "foreach ($d in ($env:PROBE_DIRS -split '\\n')) {",
+        '  $s = New-Object System.Security.AccessControl.DirectorySecurity',
+        `  $s.SetSecurityDescriptorSddlForm('${sddl}', 'Access')`,
+        '  [IO.Directory]::SetAccessControl($d, $s)',
+        '}'
+    ].join('\n'), dirs);
+}
+
+/** Each folder's owner and DACL, as SDDL, by folder. */
+function sddlOf(dirs) {
+    const out = powershell("foreach ($d in ($env:PROBE_DIRS -split '\\n')) { (Get-Acl -LiteralPath $d).Sddl }", dirs)
+        .split(/\r?\n/).filter(Boolean);
+    return new Map(dirs.map((dir, i) => [dir, out[i]]));
+}
+
+/** The DACL of an SDDL string: protected or not, and its entries in a stable order. */
+function daclOf(sddl) {
+    const d = /D:([A-Z]*)((?:\([^)]*\))*)/.exec(String(sddl)) || [];
+    return { protected: (d[1] || '').includes('P'), aces: (String(d[2] || '').match(/\([^)]*\)/g) || []).sort() };
+}
+
 /**
  * `a\b\c`: `c` is the account's own folder, `a` and `b` are its parents under
- * the data root. Their DACL is SYSTEM only, inheritance cut, the way the data
- * root leaves them for an account that is not named; `traverse` adds the entry
- * the module produces.
+ * the data root. Their DACL is SYSTEM only, protected, the way the data root
+ * leaves them for an account that is not named; `traverse` adds the entry the
+ * module produces. Each parent goes into `made` before it is shut, so the
+ * cleanup finds it even when the setup stops halfway.
  */
-function tree(base, name, sid, traverse) {
+function tree(base, name, sid, traverse, made) {
     const a = path.join(base, name);
     const b = path.join(a, 'b');
     const c = path.join(b, 'c');
@@ -80,11 +119,16 @@ function tree(base, name, sid, traverse) {
     fs.writeFileSync(path.join(c, 'package.json'), '{"name":"probe","version":"1.0.0"}\n');
     // The account keeps full control of its own folder.
     icacls([c, '/inheritance:d', '/Q']);
+    // `b` before `a`, and each read back before its parent is shut: icacls
+    // and Get-Acl reach a folder through its parent.
+    const sddl = new Map();
+    made.push(a, b);
     for (const dir of [b, a]) {
-        icacls([dir, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/Q']);
+        setDacl([dir], SYSTEM_ONLY);
         if (traverse) icacls(ancestorAcl.traverseArgs(dir, sid));
+        sddl.set(dir, sddlOf([dir]).get(dir));
     }
-    return { a, b, c };
+    return { a, b, c, sddl };
 }
 
 /**
@@ -104,7 +148,7 @@ function openForAttributes(dir) {
 }
 
 test('on NTFS, the traverse entry lets an account reach its folder through parents it cannot list, and without it Node cannot',
-    { skip: !WIN && 'NTFS only' }, (t) => {
+    { skip: !WIN && 'NTFS only' }, async (t) => {
         const sid = currentSid();
         const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-traverse-'));
         const made = [];
@@ -117,10 +161,18 @@ test('on NTFS, the traverse entry lets an account reach its folder through paren
             fs.rmSync(base, { recursive: true, force: true });
         });
 
-        const crossed = tree(base, 'crossed', sid, true);
-        made.push(crossed.a, crossed.b);
-        const bare = tree(base, 'bare', sid, false);
-        made.push(bare.a, bare.b);
+        const crossed = tree(base, 'crossed', sid, true, made);
+        const bare = tree(base, 'bare', sid, false, made);
+
+        // What the folders say, checked before anything is concluded from them,
+        // and named in every refusal that fails.
+        const acl = new Map([...crossed.sddl, ...bare.sddl]);
+        const shown = (dir) => `${path.basename(path.dirname(dir))}\\${path.basename(dir)}: ${acl.get(dir)}`;
+        const entry = `(A;;0x1000a0;;;${sid})`;
+        for (const dir of [bare.a, bare.b]) assert.deepStrictEqual(daclOf(acl.get(dir)), daclOf(SYSTEM_ONLY), shown(dir));
+        for (const dir of [crossed.a, crossed.b]) {
+            assert.deepStrictEqual(daclOf(acl.get(dir)), { protected: true, aces: [...daclOf(SYSTEM_ONLY).aces, entry].sort() }, shown(dir));
+        }
 
         // With the entry: every way a runtime walks up to its folder works.
         assert.strictEqual(attempt(() => fs.lstatSync(crossed.b)), 'ok', 'lstat of a parent');
@@ -132,11 +184,6 @@ test('on NTFS, the traverse entry lets an account reach its folder through paren
         assert.strictEqual(
             execFileSync(process.execPath, ['-e', "process.stdout.write(String(require('./m')))"], { cwd: crossed.c, encoding: 'utf8', stdio: 'pipe' }),
             '42', 'node loads a module from its folder');
-
-        // And still nothing to list.
-        for (const dir of [crossed.a, crossed.b]) {
-            assert.match(attempt(() => fs.readdirSync(dir)), /^(EPERM|EACCES)$/, `listing ${path.basename(dir)} must be refused`);
-        }
 
         const comspec = process.env.ComSpec || system32('cmd.exe');
         if (available(comspec, ['/d', '/s', '/c', 'npm --version'])) {
@@ -153,13 +200,26 @@ test('on NTFS, the traverse entry lets an account reach its folder through paren
             t.diagnostic('no Python launcher: the import was not checked');
         }
 
-        // Without it, which is what a Deploy that predates the entry meets on a
-        // data root that no longer lets local accounts read: Node cannot start.
-        assert.match(attempt(() => fs.lstatSync(bare.b)), /^(EPERM|EACCES)$/, 'lstat of a parent with no entry');
-        assert.match(attempt(() => fs.realpathSync(bare.c)), /^(EPERM|EACCES)$/, 'realpath with no entry');
-        assert.notStrictEqual(
-            attempt(() => execFileSync(process.execPath, ['-e', "require('./m')"], { cwd: bare.c, stdio: 'pipe' })),
-            'ok', 'node cannot load a module with no entry on the parents');
+        // The refusals need an account the DACL binds. One that lists a folder
+        // naming only SYSTEM, with nothing granted to it, gets past the DACL
+        // (a privilege or a group the folder does not name): with it nothing
+        // can be shown refused, and it says so rather than passing.
+        const listed = attempt(() => fs.readdirSync(bare.a));
+        const bypass = listed === 'ok' && `this account lists ${shown(bare.a)}, which grants it nothing: it gets past the DACL, so no refusal can be shown with it`;
+        if (bypass) t.diagnostic(bypass);
+        await t.test('and what it does not grant is refused', { skip: bypass }, () => {
+            for (const dir of [crossed.a, crossed.b]) {
+                assert.match(attempt(() => fs.readdirSync(dir)), /^(EPERM|EACCES)$/, `listing must be refused, ${shown(dir)}`);
+            }
+            // Without it, which is what a Deploy that predates the entry meets
+            // on a data root that no longer lets local accounts read: Node
+            // cannot start.
+            assert.match(attempt(() => fs.lstatSync(bare.b)), /^(EPERM|EACCES)$/, `lstat of a parent with no entry, ${shown(bare.b)}`);
+            assert.match(attempt(() => fs.realpathSync(bare.c)), /^(EPERM|EACCES)$/, `realpath with no entry, ${shown(bare.b)}`);
+            assert.notStrictEqual(
+                attempt(() => execFileSync(process.execPath, ['-e', "require('./m')"], { cwd: bare.c, stdio: 'pipe' })),
+                'ok', `node cannot load a module with no entry on the parents, ${shown(bare.a)}`);
+        });
     });
 
 // ---------------------------------------------------------------------------
