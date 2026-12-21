@@ -273,3 +273,186 @@ test('protect refuses to look tools up on PATH when SystemRoot is unset', () => 
         for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
     }
 });
+
+// --- How icacls spells the service account --------------------------------
+//
+// `/save` writes a principal as an SDDL alias when it has one, and some
+// aliases are relative to the host: the built-in Administrator of the local
+// account database (RID 500) is `LA`, its Guest (RID 501) `LG`. A service
+// running as that Administrator finds its own grant read back as `LA`.
+
+const MACHINE = 'S-1-5-21-111-222-333';
+const WELL_KNOWN = { 'S-1-5-18': 'SY', 'S-1-5-32-544': 'BA', 'S-1-5-32-545': 'BU' };
+
+/**
+ * A small icacls: one explicit DACL per path, `/grant:r`, `/remove:g`,
+ * `/remove:d` and `/save`, which writes each SID the way the host does.
+ * `dacls` seeds the entries a path holds before Aegis touches it; `stuck`
+ * lists SIDs whose removal icacls reports done but does not do; `onNew` is
+ * what a path seen for the first time starts with (the probe file).
+ */
+function hostRun({ sid, machine = MACHINE, dacls = {}, stuck = [], onNew = [] }) {
+    const acl = new Map(Object.entries(dacls).map(([p, e]) => [p, e.map((x) => ({ ...x }))]));
+    const calls = [];
+    const spell = (s) => WELL_KNOWN[s]
+        || (s === `${machine}-500` ? 'LA' : s === `${machine}-501` ? 'LG' : s);
+    const of = (p) => {
+        if (!acl.has(p)) acl.set(p, onNew.map((x) => ({ ...x })));
+        return acl.get(p);
+    };
+    const run = (cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === 'whoami') return `"host\\svc","${sid}"\r\n`;
+        const [target, op, ...rest] = args;
+        const entries = of(target);
+        if (op === '/inheritance:r') {
+            for (const g of rest.slice(1)) {
+                const [, who, flags] = /^\*([^:]+):((?:\([A-Z]+\))*)F$/.exec(g);
+                const keep = acl.get(target).filter((e) => e.type !== 'A' || e.sid !== who);
+                keep.push({ type: 'A', sid: who, flags: flags ? 'OICI' : '' });
+                acl.set(target, keep);
+            }
+        } else if (op === '/remove:g' || op === '/remove:d') {
+            const type = op === '/remove:g' ? 'A' : 'D';
+            const gone = rest.map((s) => s.slice(1)).filter((s) => !stuck.includes(s));
+            acl.set(target, entries.filter((e) => e.type !== type || !gone.includes(e.sid)));
+        } else if (op === '/save') {
+            const sddl = `D:PAI${of(target).map((e) => `(${e.type};${e.flags || ''};FA;;;${spell(e.sid)})`).join('')}`;
+            fs.writeFileSync(rest[0], Buffer.from(`\uFEFF${path.basename(target)}\r\n${sddl}\r\n`, 'utf16le'));
+        }
+        return '';
+    };
+    return { run, calls, acl };
+}
+
+const LOCAL_ADMIN = `${MACHINE}-500`;
+
+test('a service running as the built-in Administrator protects its key: icacls reads its grant back as LA', () => {
+    const { run, acl } = hostRun({ sid: LOCAL_ADMIN });
+    keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' });
+    assert.deepStrictEqual(acl.get('C:\\x\\machine.key').map((e) => e.sid), ['S-1-5-18', LOCAL_ADMIN]);
+});
+
+test('a service running as the built-in Administrator restricts its store folder, Administrators included', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN });
+    keyAcl.protectDir('C:\\x\\deploy', { run, platform: 'win32', admins: true });
+    keyAcl.protectDir('C:\\x\\deploy\\.machine.key.ab12', { run, platform: 'win32' });
+});
+
+test('the built-in Administrator is trusted only when it is the service account: LA beside another service fails', () => {
+    const { run } = hostRun({ sid: `${MACHINE}-1001`, dacls: { 'C:\\x\\machine.key': [{ type: 'A', sid: LOCAL_ADMIN }] } });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed' && /still/.test(e.message));
+});
+
+test('a domain account with RID 500 does not make the local Administrator (LA) trusted', () => {
+    const { run } = hostRun({ sid: 'S-1-5-21-777-888-999-500', dacls: { 'C:\\x\\machine.key': [{ type: 'A', sid: LOCAL_ADMIN }] } });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed');
+});
+
+test('as the built-in Administrator, the local Guest (LG) on the key still fails', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [{ type: 'A', sid: `${MACHINE}-501` }] } });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed');
+});
+
+test('as the built-in Administrator, another user of the host is removed from the key', () => {
+    const other = `${MACHINE}-1002`;
+    const { run, calls, acl } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [{ type: 'A', sid: other }] } });
+    keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' });
+    assert.ok(calls.some((c) => c[1][1] === '/remove:g' && c[1].includes(`*${other}`)));
+    assert.ok(!acl.get('C:\\x\\machine.key').some((e) => e.sid === other));
+});
+
+test('as the built-in Administrator, another user that cannot be removed fails', () => {
+    const other = `${MACHINE}-1002`;
+    const { run } = hostRun({ sid: LOCAL_ADMIN, stuck: [other], dacls: { 'C:\\x\\machine.key': [{ type: 'A', sid: other }] } });
+    // The message carries the DACL that was left, so a log tells which entry.
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed' && /still/.test(e.message) && e.message.includes(`(left: D:PAI(A;;FA;;;${other})`));
+});
+
+test('as the built-in Administrator, a deny entry for the service account itself still fails', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, stuck: [LOCAL_ADMIN], dacls: { 'C:\\x\\machine.key': [{ type: 'D', sid: LOCAL_ADMIN }] } });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed');
+});
+
+test('a probe that reads back more than the one grant it made is not believed', () => {
+    const { run } = hostRun({ sid: LOCAL_ADMIN, dacls: { 'C:\\x\\machine.key': [] }, onNew: [{ type: 'A', sid: `${MACHINE}-501` }] });
+    assert.throws(() => keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' }),
+        (e) => e.code === 'key_acl_failed');
+});
+
+test('a service account written as a full SID never triggers the probe', () => {
+    const { run, calls } = hostRun({ sid: `${MACHINE}-1001` });
+    keyAcl.protect('C:\\x\\machine.key', { run, platform: 'win32' });
+    assert.strictEqual(calls.filter((c) => c[0] === 'icacls').length, 2);
+});
+
+test('untrustedEntries never reads a principal from the object prototype', () => {
+    const r = keyAcl.untrustedEntries('D:PAI(A;;FA;;;SY)(A;;FA;;;constructor)', new Set(['S-1-5-18']));
+    assert.deepStrictEqual(r, { allow: [], deny: [], other: 1 });
+});
+
+/**
+ * The SID prefix of the local account database, read from how icacls spells
+ * RID 501 of the current account's domain: `LG` only when that domain is the
+ * local one. Null when the current account is a domain account.
+ */
+function localMachinePrefix(dir) {
+    const sys32 = path.join(process.env.SystemRoot, 'System32');
+    const who = execFileSync(path.join(sys32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' });
+    const m = /"(S-1-5-21-\d+-\d+-\d+)-\d+"/.exec(who);
+    if (!m) return null;
+    const f = path.join(dir, 'spell');
+    const save = path.join(dir, 'spell.acl');
+    fs.writeFileSync(f, '');
+    execFileSync(path.join(sys32, 'icacls.exe'), [f, '/grant', `*${m[1]}-501:R`]);
+    execFileSync(path.join(sys32, 'icacls.exe'), [f, '/save', save]);
+    const local = /;LG\)/.test(fs.readFileSync(save).toString('utf16le'));
+    fs.rmSync(f);
+    fs.rmSync(save);
+    return local ? m[1] : null;
+}
+
+test('real icacls: a key protected for the built-in Administrator of this host passes the check (Windows)', { skip: process.platform !== 'win32' }, (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-keyacl-la-'));
+    try {
+        const prefix = localMachinePrefix(dir);
+        if (!prefix) { t.skip('the current account is not a local one, so the local SID prefix is unknown'); return; }
+        const sys32 = path.join(process.env.SystemRoot, 'System32');
+        // icacls for real; whoami answers as the host's built-in Administrator.
+        const run = (cmd, args) => (cmd === 'whoami'
+            ? `"host\\admin","${prefix}-500"\r\n`
+            : execFileSync(path.join(sys32, `${cmd}.exe`), args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
+        const f = path.join(dir, 'machine.key');
+        fs.writeFileSync(f, 'k');
+        keyAcl.protect(f, { run, platform: 'win32' });
+        execFileSync(path.join(sys32, 'icacls.exe'), [f, '/save', path.join(dir, 'acl')]);
+        const sddl = fs.readFileSync(path.join(dir, 'acl')).toString('utf16le');
+        assert.match(sddl, /^D:PAI?\(A;;FA;;;(SY|LA)\)\(A;;FA;;;(SY|LA)\)\r?$/m);
+    } finally {
+        // This account owns the key and the probe beside it, but has no entry
+        // on either.
+        try { execFileSync(path.join(process.env.SystemRoot, 'System32', 'icacls.exe'), [dir, '/reset', '/T', '/C', '/Q']); } catch (_) { /* best effort */ }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('real icacls: the local Guest (LG) left on a folder makes protectDir fail (Windows)', { skip: process.platform !== 'win32' }, (t) => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-keyacl-lg-'));
+    const dir = path.join(parent, 'store');
+    const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+    fs.mkdirSync(dir);
+    try {
+        const prefix = localMachinePrefix(parent);
+        if (!prefix) { t.skip('the current account is not a local one, so the local SID prefix is unknown'); return; }
+        execFileSync(icacls, [dir, '/grant', `*${prefix}-501:(OI)(CI)R`]);
+        assert.throws(() => keyAcl.protectDir(dir), (e) => e.code === 'key_acl_failed');
+    } finally {
+        try { execFileSync(icacls, [dir, '/reset', '/T', '/C', '/Q']); } catch (_) { /* best effort */ }
+        fs.rmSync(parent, { recursive: true, force: true });
+    }
+});
