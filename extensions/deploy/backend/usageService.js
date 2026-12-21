@@ -46,6 +46,9 @@ function probeSecret() {
 function observe(ctx, req, res, navigation) {
     const e = entries.get(keyOf(ctx.slug, ctx.project.id));
     if (!e) return;
+    // Read now: once the connection is gone the socket no longer knows it, and
+    // the same person would hash as somebody else.
+    const ip = req.socket && req.socket.remoteAddress;
     // Headers handed straight to `writeHead`, which is how siteServer answers,
     // never show in `getHeader`: the type is read on the way through.
     let contentType;
@@ -58,7 +61,16 @@ function observe(ctx, req, res, navigation) {
         }
         return writeHead.call(this, status, ...rest);
     };
-    res.once('finish', () => {
+    // Counted once, when the answer ends. A static file is streamed: the
+    // client has every byte it was announced before the stream reads the end
+    // of the file, and one that does not keep the connection hangs up then, so
+    // `close` comes and `finish` never does. An answer that never sent its
+    // headers counts for nothing.
+    let counted = false;
+    const count = () => {
+        if (counted) return;
+        counted = true;
+        if (!res.headersSent) return;
         try {
             const ua = req.headers['user-agent'];
             const bot = stats.isBot(ua);
@@ -68,7 +80,6 @@ function observe(ctx, req, res, navigation) {
             let id = null;
             let oldId = null;
             if (page || goalHit) {
-                const ip = req.socket && req.socket.remoteAddress;
                 const salts = saltsFor(e.tenantPaths, Date.now());
                 id = visitorId(salts.current, ip, ua);
                 if (salts.old) oldId = visitorId(salts.old, ip, ua);
@@ -79,7 +90,9 @@ function observe(ctx, req, res, navigation) {
         } catch (err) {
             console.error(`[Deploy] ${ctx.slug}/${ctx.project.id}: usage count failed: ${err.message}`);
         }
-    });
+    };
+    res.once('finish', count);
+    res.once('close', count);
 }
 
 function load(tenantPaths, id, today) {
