@@ -454,3 +454,22 @@ test('the data root is the parent of the machine store', () => {
         else process.env.AEGIS_DATA_ROOT = before;
     }
 });
+
+test('a parent below the root that is a link: nothing is written anywhere, and a log line names it', { skip: !WIN && 'junctions are Windows only' }, async (t) => {
+    ancestorAcl._reset();
+    const { root, mk } = realRoot(t);
+    // `tenants\alpha` is a junction onto another folder: an entry written
+    // through it would land on that folder's parents' children, not alpha's.
+    const elsewhere = mk('elsewhere', 'alpha');
+    fs.mkdirSync(path.join(root, 'tenants'));
+    fs.symlinkSync(elsewhere, path.join(root, 'tenants', 'alpha'), 'junction');
+    const target = mk('tenants', 'alpha', 'deploy', 'sites', 'shop', 'current');
+    const r = aclRunner();
+    const lines = [];
+
+    await assert.rejects(
+        ancestorAcl.grantTraverse([target], 'run-a', { run: r.run, root, platform: 'win32', log: (l) => lines.push(l) }),
+        (e) => e.code === 'traverse_acl_failed' && e.message.includes(path.join(root, 'tenants', 'alpha')));
+    assert.strictEqual(r.icaclsCalls.length, 0);
+    assert.ok(lines.some((l) => l.includes(path.join(root, 'tenants', 'alpha'))), lines.join('\n'));
+});

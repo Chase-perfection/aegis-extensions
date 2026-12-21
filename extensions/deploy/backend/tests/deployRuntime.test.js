@@ -435,3 +435,67 @@ test('before the grants and the start, each parent of its folders under the data
     assert.strictEqual(order[order.length - 1][0], 'spawn', 'and before the process starts');
     assert.deepStrictEqual(order.filter((o) => o[0] === 'sid'), [['sid', 'run-a']]);
 });
+
+for (const [name, linkAt] of [['a release', 'release'], ['current', 'current']]) {
+    test(`${name} that points into another tenant: no entry on that tenant's folders, and the site does not start`, { skip: process.platform !== 'win32' && 'junctions and icacls are Windows only' }, async (t) => {
+        const originalSpawn = childProcess.spawn;
+        const originalExecFile = childProcess.execFile;
+        const originalSecret = machineStore.getBuildAccountSecret;
+        const originalRoot = process.env.AEGIS_DATA_ROOT;
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-data-root-'));
+        const calls = [];
+        let spawned = false;
+
+        childProcess.spawn = () => { spawned = true; return new EventEmitter(); };
+        childProcess.execFile = (file, args, options, cb) => {
+            calls.push([file, args]);
+            const out = /powershell\.exe$/i.test(file) ? 'S-1-5-21-100-200-300-1001\r\n' : '';
+            setImmediate(() => cb(null, out, ''));
+        };
+        machineStore.getBuildAccountSecret = () => 'account-password';
+        const warned = t.mock.method(console, 'warn', () => {});
+        process.env.AEGIS_DATA_ROOT = root;
+        delete require.cache[require.resolve('../runtime')];
+        delete require.cache[require.resolve('../ancestorAcl')];
+        const isolatedRuntime = require('../runtime');
+        t.after(() => {
+            childProcess.spawn = originalSpawn;
+            childProcess.execFile = originalExecFile;
+            machineStore.getBuildAccountSecret = originalSecret;
+            if (originalRoot === undefined) delete process.env.AEGIS_DATA_ROOT;
+            else process.env.AEGIS_DATA_ROOT = originalRoot;
+            delete require.cache[require.resolve('../runtime')];
+            delete require.cache[require.resolve('../ancestorAcl')];
+            fs.rmSync(root, { recursive: true, force: true });
+        });
+
+        // The other tenant's release, and a link to it in this site's own tree.
+        const foreign = path.join(root, 'tenants', 'beta', 'deploy', 'sites', 'x', 'releases', 'y');
+        fs.mkdirSync(foreign, { recursive: true });
+        const site = path.join(root, 'tenants', 'alpha', 'deploy', 'sites', 'shop');
+        const data = path.join(site, 'data');
+        fs.mkdirSync(path.join(site, 'releases'), { recursive: true });
+        fs.mkdirSync(data, { recursive: true });
+        let dir;
+        if (linkAt === 'release') {
+            dir = path.join(site, 'releases', 'abc123');
+            fs.symlinkSync(foreign, dir, 'junction');
+        } else {
+            dir = path.join(site, 'current');
+            fs.symlinkSync(foreign, dir, 'junction');
+        }
+
+        await assert.rejects(
+            isolatedRuntime.spawnSandboxed({
+                dir, account: 'run-a', startCmd: 'node server.js', port: 3202, env: {}, dataDir: data, proxyKey: 'k'
+            }),
+            (e) => e.code === 'runtime_acl_failed');
+
+        const beta = path.join(root, 'tenants', 'beta').toLowerCase();
+        const touched = calls.filter(([, args]) => args.some((a) => String(a).toLowerCase().startsWith(beta)));
+        assert.deepStrictEqual(touched, [], 'nothing is written on the other tenant');
+        assert.strictEqual(calls.filter(([file]) => /icacls/i.test(file)).length, 0, 'nothing is written at all');
+        assert.strictEqual(spawned, false, 'the site does not start');
+        assert.ok(warned.mock.calls.some((c) => String(c.arguments[0]).includes(dir)), 'a log line names the folder');
+    });
+}
