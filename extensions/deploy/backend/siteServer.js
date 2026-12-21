@@ -47,6 +47,7 @@ const https = require('https');
 const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
+const { pipeline } = require('stream');
 const zlib = require('zlib');
 
 const projectStore = require('./projectStore');
@@ -640,7 +641,11 @@ function serve(req, res, ctx) {
     }));
     if (req.method === 'HEAD') return res.end();
     if (body) return res.end(body);
-    fs.createReadStream(answer.file).on('error', () => res.destroy()).pipe(res);
+    // pipeline and not pipe: a visitor who hangs up closes the response, and
+    // a stream only piped to it stayed paused with the file open for good.
+    // Windows will not move a folder with a file open in it, so the project
+    // could no longer be deleted or redeployed. A read error ends the answer.
+    pipeline(fs.createReadStream(answer.file), res, () => { });
 }
 
 /**
