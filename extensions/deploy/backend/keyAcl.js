@@ -194,16 +194,27 @@ const SDDL_ALIASES = {
  * RID 501 (its Guest). A service running as that Administrator reads its own
  * grant back as `LA`. Which SID such an alias names is never guessed from a
  * RID, since a domain account can have RID 500 too. The host is asked instead:
- * a fresh file beside `target` gets one grant, to `sid` and nothing else, and
- * the one entry `/save` reads back is how this host writes `sid`. Anything but
- * exactly that one allow entry, or an alias the table gives to another SID,
- * throws `key_acl_failed`. The probe trusts the folder beside `target` as
- * much as `saveSddl` already does.
+ * a fresh file beside `target` gets an allow entry for `sid` with a mask no
+ * default DACL carries (read attributes and synchronize, `0x100080`), and the
+ * entry `/save` reads back with that mask is how this host writes `sid`. The
+ * file keeps whatever else it was created with: where nothing is inherited, an
+ * elevated administrator's new file holds explicit SYSTEM and Administrators
+ * entries that `/inheritance:r` does not drop. `/grant:r` replaces any entry
+ * `sid` already had, so the mark is on `sid` alone. Anything but exactly one
+ * allow entry with the mark, an alias the table gives to another SID, or any
+ * host-relative alias but `LA` for a SID ending in -500, throws
+ * `key_acl_failed`.
  *
  * Remembered per runner and SID: the spelling of a SID does not change while
- * the process lives.
+ * the process lives. A probe someone forged from the folder beside `target`
+ * would therefore count for every later target, which is why the list is
+ * closed: at worst it makes the built-in Administrator trusted, an
+ * administrator anyway.
  */
 const ownAliases = new WeakMap();
+const PROBE_MASK = 0x100080;
+// An antivirus or the indexer can hold a file just written for a moment.
+const RM_PROBE = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 };
 
 function ownAlias(sid, target, run) {
     let known = ownAliases.get(run);
@@ -216,22 +227,32 @@ function ownAlias(sid, target, run) {
         const probe = path.join(dir, 'probe');
         fs.writeFileSync(probe, '', { flag: 'wx' });
         try {
-            run('icacls', [probe, '/inheritance:r', '/grant:r', `*${sid}:F`]);
+            run('icacls', [probe, '/inheritance:r', '/grant:r', `*${sid}:(RA,S)`, '/L']);
         } catch (e) {
             throw fail('icacls could not grant the service account on a probe file', stderrOf(e));
         }
-        const line = daclLine(saveSddl(probe, run));
-        const entries = [...line.matchAll(/\(([^;)]*);[^;)]*;[^;)]*;[^;)]*;[^;)]*;([^;)]*)\)/g)];
-        if (entries.length !== 1 || (line.match(/\(/g) || []).length !== 1 || entries[0][1] !== 'A') {
-            throw fail(`cannot tell how this host writes the service account: ${line}`);
+        try {
+            const line = daclLine(saveSddl(probe, run));
+            const marked = [...line.matchAll(/\(([^;)]*);([^;)]*);([^;)]*);[^;)]*;[^;)]*;([^;)]*)\)/g)]
+                .filter((m) => /^0x[0-9a-f]+$/i.test(m[3]) && parseInt(m[3], 16) === PROBE_MASK);
+            if (marked.length !== 1 || marked[0][1] !== 'A' || marked[0][2] !== '') {
+                throw fail(`cannot tell how this host writes the service account: ${line}`);
+            }
+            token = marked[0][4];
+        } finally {
+            // Read attributes and synchronize do not let the account delete the
+            // file: full control back first, which the owner can always set.
+            try { run('icacls', [probe, '/grant:r', `*${sid}:F`, '/L']); } catch (_) { /* best effort */ }
         }
-        token = entries[0][2];
     } finally {
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+        try { fs.rmSync(dir, RM_PROBE); } catch (_) { /* best effort */ }
     }
     let alias;
     if (token === sid || (Object.hasOwn(SDDL_ALIASES, token) && SDDL_ALIASES[token] === sid)) alias = null;
-    else if (/^[A-Z]{2}$/.test(token) && !Object.hasOwn(SDDL_ALIASES, token)) alias = token;
+    // A closed list, not a guess from the RID: the probe still has to read
+    // `LA` back. Only the built-in Administrator is a service account with a
+    // host-relative alias; a group alias (`DU`, `DA`...) never is.
+    else if (token === 'LA' && /-500$/.test(sid)) alias = token;
     else throw fail(`this host writes the service account ${sid} as ${token}`);
     known.set(sid, alias);
     return alias;
@@ -295,7 +316,7 @@ function saveSddl(target, run) {
         }
         return fs.readFileSync(file).toString('utf16le').replace(/^\uFEFF/, '');
     } finally {
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+        try { fs.rmSync(dir, RM_PROBE); } catch (_) { /* best effort */ }
     }
 }
 
