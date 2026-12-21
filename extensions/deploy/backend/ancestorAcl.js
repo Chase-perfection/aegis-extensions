@@ -188,6 +188,19 @@ async function grantTraverse(targets, account, { run = defaultRun, root, platfor
     if (!seen.size) return;
 
     const parents = [...seen.values()].sort((a, b) => a.length - b.length);
+    // `/L` keeps icacls off a link in the last component only. A parent below
+    // the root that is a junction or a link would carry the entry to wherever
+    // it points, so nothing is written. The root itself is the operator's
+    // choice and may be one.
+    for (const dir of parents) {
+        if (dir.toLowerCase() === path.resolve(top).toLowerCase()) continue;
+        let link = false;
+        try { link = fs.lstatSync(dir).isSymbolicLink(); } catch { /* icacls reports it */ }
+        if (link) {
+            log(`[Deploy] ${dir} is a link: no traverse entry set for ${account}`);
+            throw fail(`could not let ${account} cross ${dir}: it is a link`);
+        }
+    }
     const sid = await accountSid(account, { run });
     for (const dir of parents) {
         try {
