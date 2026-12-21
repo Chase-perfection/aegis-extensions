@@ -122,6 +122,9 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         const site = path.join(process.env.ProgramData, `aegis-it-run-${suffix}`);
         const current = path.join(site, 'current');
         fs.mkdirSync(current, { recursive: true });
+        // Made before the start, as projectStore.ensureDataDir does: the right
+        // is set on the folder itself, and a folder that is not there stops it.
+        fs.mkdirSync(path.join(site, 'data'));
         st.after(() => fs.rmSync(site, { recursive: true, force: true }));
         // whoami and not os.userInfo(): the latter asks Windows for the
         // account's profile folder, and a batch logon loads no profile, so
@@ -164,6 +167,56 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         }
         // Killing the launcher takes the application with it (the Job Object).
         assert.strictEqual(await runtime.health(port, 1000), false, 'the application outlived its launcher');
+    });
+
+    // The rights are set on the release, the home and the data folders
+    // alone, and reach what they already hold by inheritance only: a module
+    // in a subfolder of the release, and a file written in data before the
+    // start, must both be usable by the account.
+    await t.test('serves a release whose files were there before the start, and writes its data, with rights set on the folders alone', async (st) => {
+        const runtime = require('../runtime');
+        const site = path.join(process.env.ProgramData, `aegis-it-rel-${suffix}`);
+        const release = path.join(site, 'releases', 'abc123');
+        const data = path.join(site, 'data');
+        fs.mkdirSync(path.join(release, 'lib'), { recursive: true });
+        fs.mkdirSync(data, { recursive: true });
+        st.after(() => fs.rmSync(site, { recursive: true, force: true }));
+        fs.writeFileSync(path.join(release, 'lib', 'x.js'), "module.exports = 'lib-loaded';\n");
+        fs.writeFileSync(path.join(release, 'server.js'), [
+            "const fs = require('fs');",
+            "const path = require('path');",
+            "const lib = require('./lib/x.js');",
+            "const seed = path.join(process.env.AEGIS_DATA_DIR, 'seed.txt');",
+            "const before = fs.readFileSync(seed, 'utf8');",
+            "fs.appendFileSync(seed, '-by-site');",
+            "require('http').createServer((q, r) => r.end(JSON.stringify({ lib, before })))",
+            "  .listen(Number(process.env.PORT), process.env.HOST, () => console.log('listening-as-sandbox'));"
+        ].join('\n'));
+        fs.writeFileSync(path.join(data, 'seed.txt'), 'seed');
+
+        let out = '';
+        const port = 3291;
+        const child = await runtime.startProcess({
+            dir: release, account, startCmd: 'node server.js', port, env: {},
+            dataDir: data, proxyKey: 'it-proxy-key',
+            report: { stage() { }, log(s) { out += s; } }
+        }).catch((e) => { e.message += `\nlauncher output:\n${out}`; throw e; });
+        try {
+            const body = await new Promise((resolve, reject) => {
+                require('http').get({ host: '127.0.0.1', port, path: '/' }, (res) => {
+                    let text = '';
+                    res.on('data', (c) => { text += c; });
+                    res.on('end', () => resolve(JSON.parse(text)));
+                }).on('error', reject);
+            });
+            assert.deepStrictEqual(body, { lib: 'lib-loaded', before: 'seed' }, `output:\n${out}`);
+            assert.strictEqual(fs.readFileSync(path.join(data, 'seed.txt'), 'utf8'), 'seed-by-site',
+                'the application could not add to a file that was in data before the start');
+        } finally {
+            const gone = new Promise((r) => child.once('exit', r));
+            child.kill();
+            await gone;
+        }
     });
 
     await t.test('a wrong stored password fails as the sandbox, names the Windows error, and takes the slot out', async () => {

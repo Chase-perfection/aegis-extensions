@@ -507,3 +507,98 @@ for (const [name, linkAt] of [['a release', 'release'], ['current', 'current']])
         assert.ok(warned.mock.calls.some((c) => String(c.arguments[0]).includes(dir)), 'a log line names the folder');
     });
 }
+
+/**
+ * runtime.js under a data root of its own, with icacls and the SID lookup
+ * intercepted. Returns the module, the site's folders and every icacls call.
+ * `fail(args)` true makes that call exit non-zero, as icacls does.
+ */
+function recordedGrants(t, { fail = () => false } = {}) {
+    const originalSpawn = childProcess.spawn;
+    const originalExecFile = childProcess.execFile;
+    const originalSecret = machineStore.getBuildAccountSecret;
+    const originalRoot = process.env.AEGIS_DATA_ROOT;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-data-root-'));
+    const rec = { calls: [], spawned: false };
+
+    childProcess.spawn = () => { rec.spawned = true; return new EventEmitter(); };
+    childProcess.execFile = (file, args, options, cb) => {
+        if (/powershell\.exe$/i.test(file)) return setImmediate(() => cb(null, 'S-1-5-21-100-200-300-1001\r\n', ''));
+        rec.calls.push(args);
+        const err = fail(args) ? Object.assign(new Error('icacls exited with 2'), { code: 2 }) : null;
+        setImmediate(() => cb(err, '', ''));
+    };
+    machineStore.getBuildAccountSecret = () => 'account-password';
+    process.env.AEGIS_DATA_ROOT = root;
+    delete require.cache[require.resolve('../runtime')];
+    delete require.cache[require.resolve('../ancestorAcl')];
+    rec.runtime = require('../runtime');
+    t.after(() => {
+        childProcess.spawn = originalSpawn;
+        childProcess.execFile = originalExecFile;
+        machineStore.getBuildAccountSecret = originalSecret;
+        if (originalRoot === undefined) delete process.env.AEGIS_DATA_ROOT;
+        else process.env.AEGIS_DATA_ROOT = originalRoot;
+        delete require.cache[require.resolve('../runtime')];
+        delete require.cache[require.resolve('../ancestorAcl')];
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    rec.site = path.join(root, 'tenants', 'alpha', 'deploy', 'sites', 'shop');
+    rec.release = path.join(rec.site, 'releases', 'abc');
+    rec.data = path.join(rec.site, 'data');
+    fs.mkdirSync(rec.release, { recursive: true });
+    fs.mkdirSync(rec.data, { recursive: true });
+    // The grants proper, told from the traverse entries on the parents.
+    rec.grants = () => rec.calls.filter((args) => args.some((a) => /\(OI\)\(CI\)/.test(a)));
+    return rec;
+}
+
+const WINDOWS_ONLY = { skip: process.platform !== 'win32' && 'icacls runs on Windows only' };
+
+test("a site's rights are set on its release, its home and its data alone, never down their trees", WINDOWS_ONLY, async (t) => {
+    const rec = recordedGrants(t);
+    await rec.runtime.spawnSandboxed({
+        dir: rec.release, account: 'run-a', startCmd: 'node server.js', port: 3203, env: {}, dataDir: rec.data, proxyKey: 'k'
+    });
+    const home = path.join(rec.site, 'run-home', '3203');
+    assert.deepStrictEqual(rec.grants(), [
+        [rec.release, '/grant', 'run-a:(OI)(CI)(RX)', '/L', '/Q'],
+        [home, '/grant', 'run-a:(OI)(CI)(M)', '/L', '/Q'],
+        [rec.data, '/grant', 'run-a:(OI)(CI)(M)', '/L', '/Q']
+    ]);
+    const walking = rec.calls.filter((args) => args.some((a) => a === '/T' || a === '/C'));
+    assert.deepStrictEqual(walking, [], 'no icacls call walks a tree or hides a failure');
+    assert.strictEqual(rec.spawned, true);
+});
+
+test('served through `current`, the release it leads to is granted first, then `current` itself', WINDOWS_ONLY, async (t) => {
+    const rec = recordedGrants(t);
+    const current = path.join(rec.site, 'current');
+    fs.symlinkSync(rec.release, current, 'junction');
+    await rec.runtime.spawnSandboxed({
+        dir: current, account: 'run-a', startCmd: 'node server.js', port: 3204, env: {}, dataDir: rec.data, proxyKey: 'k'
+    });
+    const read = rec.grants().filter((args) => args[2].endsWith('(RX)'));
+    assert.deepStrictEqual(read, [
+        [rec.release, '/grant', 'run-a:(OI)(CI)(RX)', '/L', '/Q'],
+        [current, '/grant', 'run-a:(OI)(CI)(RX)', '/L', '/Q']
+    ]);
+    const walking = rec.calls.filter((args) => args.some((a) => a === '/T' || a === '/C'));
+    assert.deepStrictEqual(walking, [], 'no icacls call walks a tree or hides a failure');
+});
+
+test('a grant icacls refuses on the data folder stops the start', WINDOWS_ONLY, async (t) => {
+    const rec = recordedGrants(t, { fail: (args) => args[0] === rec.data && /\(OI\)\(CI\)/.test(args[2]) });
+    await assert.rejects(rec.runtime.spawnSandboxed({
+        dir: rec.release, account: 'run-a', startCmd: 'node server.js', port: 3205, env: {}, dataDir: rec.data, proxyKey: 'k'
+    }), (e) => e.code === 'runtime_acl_failed');
+    assert.strictEqual(rec.spawned, false, 'the site does not start without its data right');
+});
+
+test('no icacls call in the runtime walks a tree', () => {
+    // `/T` goes through a junction a site placed in a folder it writes, `/L`
+    // or not, and writes the site's right on whatever it points to.
+    const source = fs.readFileSync(path.join(__dirname, '..', 'runtime.js'), 'utf8');
+    assert.doesNotMatch(source, /['"]\/T['"]/);
+});
