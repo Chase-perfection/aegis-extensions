@@ -24,7 +24,9 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 - The operator's key is restricted again every time its site starts, which
   covers a renewal that writes a new file and a pair saved before this
   release. A site whose key cannot be restricted at start stays stopped.
-- A generated key is restricted while its file is still empty. A generated
+- A generated key, the authority's included, is written in a work folder
+  restricted to the service before the file exists, then renamed into place:
+  no key file ever exists with the ACL of the folder it ends up in. A generated
   pair is written under fresh names and put in place whole or not at all, so a
   hard link to the old files does not reach the new ones. A generated pair
   that has a second name is made again when its site starts, and when HTTPS is

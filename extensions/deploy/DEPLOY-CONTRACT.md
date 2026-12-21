@@ -1350,8 +1350,11 @@ pair saved before keys were restricted, is restricted at the next start. A site
 whose key of the operator's cannot be restricted at start stays stopped, in
 clear as in TLS, whether it is protected or not.
 
-A key Aegis generates is restricted while its file is still empty, then
-written. A pair Aegis generates is written under fresh names and put in place
+A key Aegis generates, the authority's included, is never created where it
+ends up. It is written in a work folder beside it, made for that one write and
+restricted to SYSTEM and the service account before anything is created in it,
+then renamed into place, which keeps that restriction. The work folder is
+removed afterwards. A pair Aegis generates is written under fresh names and put in place
 certificate first, each old file moved aside before the new one takes its
 name; when any step fails the old pair is put back, so the files on disk always
 match. A hard link someone made to the old files keeps the old files only. A
