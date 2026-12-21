@@ -41,6 +41,7 @@ const { spawn, execFile } = require('child_process');
 
 const machineStore = require('./machineStore');
 const hostTools = require('./build/hostTools');
+const ancestorAcl = require('./ancestorAcl');
 
 const SCRIPT_PATH = path.join(__dirname, 'runtime', 'run-sandboxed-server.ps1');
 
@@ -547,6 +548,36 @@ function homeDirFor(dir, port) {
     return path.join(projectDir, 'run-home', String(port));
 }
 
+/**
+ * Where `dir` really is, refused unless it stays in its own project.
+ *
+ * `current` is a junction onto `releases\<sha>`, so following it is normal.
+ * A folder a build or a branch could have turned into a link may point
+ * anywhere under the data root, another tenant's sites included, and the
+ * entries granted next would land there. So the real folder must be `dir`
+ * itself or sit under this project's `releases\`; anything else stops the
+ * start before a single entry is written. A folder that cannot be resolved is
+ * granted as given, as before.
+ */
+function servedFolder(dir) {
+    const parent = path.dirname(dir);
+    const projectDir = path.basename(parent) === 'releases' ? path.dirname(parent) : parent;
+    let real;
+    let realProject;
+    try {
+        real = fs.realpathSync.native(dir);
+        realProject = fs.realpathSync.native(projectDir);
+    } catch (_) {
+        return dir;
+    }
+    const fold = (p) => p.toLowerCase();
+    const itself = path.join(realProject, path.relative(projectDir, dir));
+    const releases = path.join(realProject, 'releases') + path.sep;
+    if (fold(real) === fold(itself) || fold(real).startsWith(fold(releases))) return real;
+    console.warn(`[Deploy] ${dir} leads to ${real}, outside its project's releases: not started, no right granted`);
+    throw Object.assign(new Error(`${dir} leads outside its project (${real})`), { code: 'runtime_acl_failed' });
+}
+
 async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey }) {
     const secret = machineStore.getBuildAccountSecret(account);
     if (!secret) {
@@ -584,6 +615,20 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
 
     const homeDir = homeDirFor(dir, port);
     fs.mkdirSync(homeDir, { recursive: true });
+    // The data root grants local accounts nothing, so the account also needs
+    // to cross each folder above these: traverse, read attributes and
+    // synchronize, on that folder only, never list (ancestorAcl.js). It lists
+    // neither the root, nor `tenants\`, nor its own tenant. Asked on every
+    // start, like the grants below: an update of Aegis rewrites the root and
+    // drops the entry there. `current` is a junction onto a release, and Node
+    // walks the folders above where it points, so those count too, but only
+    // inside this project's own `releases\` (servedFolder).
+    const real = servedFolder(dir);
+    try {
+        await ancestorAcl.grantTraverse([dir, real, homeDir, dataDir].filter(Boolean), account);
+    } catch (e) {
+        throw Object.assign(new Error(e.message), { code: 'runtime_acl_failed' });
+    }
     await grantAccess(dir, account);
     await grantData(homeDir, account);
     if (dataDir) await grantData(dataDir, account);

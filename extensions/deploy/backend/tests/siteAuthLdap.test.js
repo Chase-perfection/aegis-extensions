@@ -315,6 +315,11 @@ async function scaffold(t, {
         'CN=svc,OU=Service,DC=corp,DC=local': { password: 'svc-pw', groups: [] },
         [USER_DN]: { password: 'alice-pw', groups: [GROUP_DN], refuse, login: directoryLogin }
     }, { [accountName]: USER_DN });
+    // Registered before anything below can throw. A cleanup registered at the
+    // end of the scaffold never runs when a store write fails half way (an ACL
+    // the host refuses, say), and the listening directory then keeps the file's
+    // process alive after its last test, so the whole run never ends.
+    t.after(() => directory.close());
 
     if (configure) {
         authStore.writeConfig(tenantPaths, {
@@ -350,17 +355,15 @@ async function scaffold(t, {
     fs.writeFileSync(path.join(current, 'index.html'), '<h1>the private site</h1>', 'utf8');
 
     siteAuth.invalidate(SLUG, 'demo');
-    siteServer.startSiteFor({ slug: SLUG, tenantPaths, project });
-    await new Promise((r) => setTimeout(r, 60));
-
-    t.after(async () => {
+    t.after(() => {
         siteServer.stopSiteFor(SLUG, 'demo');
         siteAuth.dropSessions(SLUG, 'demo');
         // Every test reuses the id `demo` and the account `alice`: without
         // this, the per-account counter of one test locks the next one out.
         siteAuth.dropFailures(SLUG);
-        await directory.close();
     });
+    siteServer.startSiteFor({ slug: SLUG, tenantPaths, project });
+    await new Promise((r) => setTimeout(r, 60));
 
     return { tenantPaths, port, directory };
 }

@@ -8,7 +8,7 @@
     "node": ">=20.19.1"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=4",
+    "test": "node --test --test-concurrency=4 --test-timeout=300000",
     "build": "node scripts/build-index.mjs",
     "validate": "node scripts/validate-catalog.mjs"
   }

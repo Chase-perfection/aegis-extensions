@@ -8,6 +8,11 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
   interfaces and the state of its build accounts. A member gets `403 forbidden`,
   and the page then shows them the projects without the setup steps or the
   reachability block.
+- Each site and build account may cross the folders above its own, up to the
+  data root: one entry per account and folder, this folder only, no listing.
+  This prepares the data root to stop granting read access to every local
+  user. A served folder that leads outside its own project, or a parent that
+  is a link, starts nothing and grants nothing, and the log says why.
 - A member gets the same answer from every admin route, whatever the id: the
   role is checked before the preview guard, so a member can no longer tell a
   hidden preview from a visible one or from no project.
