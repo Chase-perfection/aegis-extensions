@@ -389,8 +389,13 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         // and it is emptied whole, caches included, by the account itself,
         // before the list is set (emptyAsAccount). Once, on the first build
         // after an update, since the account cannot change that list any more.
+        // The folder alone first, its list next, its subfolders last: made
+        // before the list, AppData and the rest were the backend's own, with
+        // no entry for the account, which then could not remove them, and a
+        // host's first build refused its slot. The parent is written by no
+        // account, so making the folder itself follows no link.
         const homeDir = `${workspace}.home`;
-        emptyHome(homeDir);
+        fs.mkdirSync(homeDir, { recursive: true });
         if (scopeWorkspace) {
             await scopeWorkspace(homeDir, account, {
                 beforeReplace: async () => {
@@ -399,6 +404,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
                 }
             });
         }
+        emptyHome(homeDir);
 
         // On the copy, never on the clone: a dependency this build has no use
         // for is dropped here rather than downloaded again on every deployment.
