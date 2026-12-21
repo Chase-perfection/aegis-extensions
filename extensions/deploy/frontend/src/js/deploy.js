@@ -232,7 +232,8 @@
             deploy_mine_not_connected: 'Connect your GitHub first.',
             deploy_mine_legacy: 'Projects created before connections were per user keep deploying with the earlier App. Its owner takes it back by connecting it by hand with a new private key.',
             deploy_mine_legacy_cta: 'Connect it by hand',
-            deploy_mine_not_visible: 'That repository is not visible to your GitHub connection. If it is private, install your App on it; if the URL is wrong, check it.'
+            deploy_mine_not_visible: 'That repository is not visible to your GitHub connection. If it is private, install your App on it; if the URL is wrong, check it.',
+            deploy_delete_in_use: 'A file of that project is in use. Try again in a moment.'
         },
         fr: {
             deploy_access_title: 'Accès par ressource',
@@ -439,7 +440,8 @@
             deploy_mine_not_connected: 'Connectez d\'abord votre GitHub.',
             deploy_mine_legacy: 'Les projets créés avant que les connexions soient par utilisateur continuent de se déployer avec l\'App précédente. Son propriétaire la reprend en la connectant à la main avec une nouvelle clé privée.',
             deploy_mine_legacy_cta: 'La connecter à la main',
-            deploy_mine_not_visible: 'Votre connexion GitHub ne voit pas ce dépôt. S\'il est privé, installez-y votre App ; si l\'URL est fausse, corrigez-la.'
+            deploy_mine_not_visible: 'Votre connexion GitHub ne voit pas ce dépôt. S\'il est privé, installez-y votre App ; si l\'URL est fausse, corrigez-la.',
+            deploy_delete_in_use: 'Un fichier de ce projet est en cours d\'utilisation. Réessayez dans un instant.'
         }
     };
     (function mergeOwnStrings() {
@@ -2140,6 +2142,24 @@
      * `card` is optional. From the grid the whole list repaints and there is no
      * card left to write on; from the detail pane there is.
      */
+    /**
+     * What a refused DELETE of a project or a preview says.
+     *
+     * Both go through the same route, so both read its refusals the same way.
+     * `project_busy` is a file still held open in the project folder: the
+     * project stays listed and a second try usually goes through, which is a
+     * wait, not a failure of Aegis.
+     */
+    function deleteRefusal(code, otherwise) {
+        if (code === 'busy') {
+            return tr('deploy_delete_busy', 'That project is deploying. Stop it from its console, or try again in a moment.');
+        }
+        if (code === 'project_busy') {
+            return tr('deploy_delete_in_use', 'A file of that project is in use. Try again in a moment.');
+        }
+        return otherwise;
+    }
+
     function removeProject(project, btn, card) {
         var question = tr('deploy_delete_confirm',
             'Remove $1? Its files on this server are deleted, the port it holds is freed, and anyone signed in to the site is signed out. The repository on GitHub is untouched.')
@@ -2159,9 +2179,8 @@
                     return loadProjects();
                 }
                 btn.disabled = !isAdmin;
-                var msg = data && data.error === 'busy'
-                    ? tr('deploy_delete_busy', 'That project is deploying. Stop it from its console, or try again in a moment.')
-                    : tr('deploy_delete_failed', 'Aegis could not remove that project.');
+                var msg = deleteRefusal(data && data.error,
+                    tr('deploy_delete_failed', 'Aegis could not remove that project.'));
                 if (card) {
                     cardError(card, msg);
                 } else {
@@ -5032,9 +5051,8 @@
                 if (data && data.success) {
                     return loadProjects().then(function () { renderDetail(project.id, readHash().sub); });
                 }
-                note.textContent = data && data.error === 'busy'
-                    ? tr('deploy_delete_busy', 'That project is deploying. Try again in a moment.')
-                    : tr('deploy_previews_failed', 'Aegis could not deploy that branch.');
+                note.textContent = deleteRefusal(data && data.error,
+                    tr('deploy_previews_failed', 'Aegis could not deploy that branch.'));
                 return undefined;
             })
             .catch(function (e) {
