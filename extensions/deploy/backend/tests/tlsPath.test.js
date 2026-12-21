@@ -202,6 +202,24 @@ test('a folder named like a file, and a file too large to be a certificate, are 
     assert.strictEqual(b.errno, 'EFBIG');
 });
 
+test('a folder with subfolders is unreadable, not a hard link: its link count is not a count of names', () => {
+    // A folder's link count grows with its subfolders on most file systems
+    // (each one's `..`). NTFS reports 1, ext4 reports 2 or more: the verdict
+    // must not depend on which one holds the tenant folder.
+    const dir = path.join(OWN_DIR, 'nested.pem');
+    fs.mkdirSync(path.join(dir, 'child'), { recursive: true });
+    const spy = spyFs({
+        fstatSync: (...a) => {
+            const s = fs.fstatSync(...a);
+            if (s.isDirectory()) s.nlink = typeof s.nlink === 'bigint' ? 3n : 3;
+            return s;
+        }
+    });
+    const v = confineTls(ALPHA, { certFile: dir }, { fs: spy });
+    refused(v, 'certFile', 'unreadable');
+    assert.strictEqual(v.errno, 'EISDIR');
+});
+
 test('a hard link is refused, even to a file of the same tenant', (t) => {
     const twin = path.join(OWN_DIR, 'twin.key');
     try {
