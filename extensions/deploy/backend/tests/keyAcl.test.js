@@ -608,8 +608,8 @@ test('exactDacl replaces the list, removes what it did not grant, by SID and wit
         : `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)`));
     keyAcl.exactDacl('C:\\x\\ws', BUILD_ENTRIES, { run });
     const icacls = calls.filter((c) => c[0] === 'icacls').map((c) => c[1]);
-    assert.deepStrictEqual(icacls[0], ['C:\\x\\ws', '/inheritance:r', '/grant:r',
-        '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${SITE}:(OI)(CI)M`, '*S-1-3-4:(OI)(CI)M', '/L']);
+    assert.ok(icacls.some((a) => JSON.stringify(a) === JSON.stringify(['C:\\x\\ws', '/inheritance:r', '/grant:r',
+        '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${SITE}:(OI)(CI)M`, '*S-1-3-4:(OI)(CI)M', '/L'])), 'the grant');
     assert.ok(icacls.some((a) => a[1] === '/remove:g' && a.includes('*S-1-1-0')), 'Everyone removed');
     assert.ok(icacls.some((a) => a[1] === '/remove:d' && a.includes('*S-1-5-18')), 'deny removed');
     for (const a of icacls) assert.ok(a.includes('/L'), a.join(' '));
@@ -657,4 +657,31 @@ test('real icacls: exactDacl removes an Everyone entry and a deny it did not gra
         // This user keeps full control in the list it set: no reset needed.
         fs.rmSync(parent, { recursive: true, force: true });
     }
+});
+
+// Removed first, then granted: a grant that succeeds and a removal that fails
+// would leave the foreign entry beside a list that reads as just set.
+test('exactDacl removes the entries it did not grant before it grants', () => {
+    const { run, calls } = saveRun((c) => (c.filter((x) => x[1][1] === '/save').length === 1
+        ? `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)(A;OICI;FA;;;WD)(D;OICI;FA;;;SY)`
+        : `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;${SITE})(A;OICI;0x1301bf;;;OW)`));
+    keyAcl.exactDacl('C:\\x\\ws', BUILD_ENTRIES, { run });
+    const icacls = calls.filter((c) => c[0] === 'icacls').map((c) => c[1]);
+    const grant = icacls.findIndex((a) => a.includes('/grant:r'));
+    const removeAllow = icacls.findIndex((a) => a[1] === '/remove:g' && a.includes('*S-1-1-0'));
+    const removeDeny = icacls.findIndex((a) => a[1] === '/remove:d' && a.includes('*S-1-5-18'));
+    assert.ok(removeAllow !== -1 && removeAllow < grant, `Everyone removed after the grant: ${JSON.stringify(icacls)}`);
+    assert.ok(removeDeny !== -1 && removeDeny < grant, `deny removed after the grant: ${JSON.stringify(icacls)}`);
+});
+
+test('a list line that cannot be read is key_acl_failed, never a bare error', () => {
+    for (const sddl of ['D:PAI(A;OICI;FA;;;SY', 'D:PAI(A;OICI;FA;;;SY)junk', 'D:PAI(A;OICI;FA;;SY)']) {
+        const { run } = saveRun(sddl);
+        assert.throws(() => keyAcl.daclEntries('C:\\x\\data', { run }), (e) => e.code === 'key_acl_failed', JSON.stringify(sddl));
+    }
+});
+
+test('an audit part after the list does not make the list unreadable', () => {
+    const { run } = saveRun('D:PAI(A;OICI;FA;;;SY)S:AI(AU;OICISA;FA;;;WD)');
+    assert.deepStrictEqual(keyAcl.daclEntries('C:\\x\\data', { run }).map((e) => e.sid), ['S-1-5-18']);
 });
