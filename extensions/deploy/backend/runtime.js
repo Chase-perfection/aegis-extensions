@@ -489,15 +489,23 @@ function icacls(args) {
  * Idempotent, so it runs on every start rather than being remembered anywhere:
  * `icacls /grant` on a right the account already has is a no-op, and a folder
  * that was replaced by a publish has lost the grant the last one had.
+ *
+ * Set on the folder itself and carried to what it holds by inheritance, never
+ * written entry by entry. `/T` goes through a junction, `/L` or not, and a
+ * link left in a release, or placed by a site in a folder it writes, would
+ * take the account's right to whatever it points to. `/L` makes a grant on a
+ * junction land on the junction. No `/C`: on one folder it would only hide a
+ * failure, and a folder that is not there exits 0 with it.
  */
 async function grantAccess(dir, account) {
     if (process.platform !== 'win32') return;
     try {
-        // Not execFileSync: `/T` walks every file of the release, node_modules
-        // included, and on a 14,000-file site that held the backend for a
-        // minute at every start, which an operator met as a frozen dashboard
-        // after opening a network address or saving a variable.
-        await icacls([dir, '/grant', `${account}:(OI)(CI)(RX)`, '/T', '/C', '/Q']);
+        // Not execFileSync: Windows still visits every entry of the release
+        // to carry the inherited right, node_modules included, and on a
+        // 14,000-file site that held the backend for a minute at every start,
+        // which an operator met as a frozen dashboard after opening a network
+        // address or saving a variable.
+        await icacls([dir, '/grant', `${account}:(OI)(CI)(RX)`, '/L', '/Q']);
     } catch (e) {
         throw Object.assign(
             new Error(`could not give ${account} read access to ${dir}: ${e.message}`),
@@ -516,6 +524,10 @@ async function grantAccess(dir, account) {
  * Modify and not full control: the account writes its files and does not get to
  * rewrite the ACL that constrains it.
  *
+ * On the folder alone, as grantAccess, and for the same reason: the account
+ * writes here, so a junction to another organisation's folder can be waiting
+ * in it.
+ *
  * The build accounts get neither grant here. A build runs `npm install`, which
  * executes arbitrary scripts from a branch's whole dependency tree, and that is
  * the threat the sandbox pool exists for.
@@ -523,7 +535,7 @@ async function grantAccess(dir, account) {
 async function grantData(dir, account) {
     if (process.platform !== 'win32') return;
     try {
-        await icacls([dir, '/grant', `${account}:(OI)(CI)(M)`, '/T', '/C', '/Q']);
+        await icacls([dir, '/grant', `${account}:(OI)(CI)(M)`, '/L', '/Q']);
     } catch (e) {
         throw Object.assign(
             new Error(`could not give ${account} write access to ${dir}: ${e.message}`),
@@ -636,7 +648,10 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
     } catch (e) {
         throw Object.assign(new Error(e.message), { code: 'runtime_acl_failed' });
     }
-    await grantAccess(dir, account);
+    // On the release it serves: a grant on the folder alone does not reach
+    // through `current`. Then on `dir` itself when it is that junction.
+    await grantAccess(real, account);
+    if (real !== dir) await grantAccess(dir, account);
     await grantData(homeDir, account);
     if (dataDir) await grantData(dataDir, account);
 
