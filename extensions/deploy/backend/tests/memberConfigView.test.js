@@ -417,3 +417,79 @@ test('an administrator who does not own the source still finds its preview missi
     assert.deepStrictEqual(hidden, []);
     assert.ok(projectStore.getProject(pathsFor('alpha'), 'site-a-preview'), 'the preview is still there');
 });
+
+// The data routes answer 501 before they look at the project on a core that
+// hands Deploy no database reader or writer, as this harness does. That order
+// is for an older core and is not checked here.
+const NEEDS_DATABASE = [
+    'GET /api/deploy/projects/:id/data/:file',
+    'GET /api/deploy/projects/:id/data/:file/rows',
+    'PATCH /api/deploy/projects/:id/data/:file/rows',
+    'POST /api/deploy/projects/:id/data/:file/rows',
+    'DELETE /api/deploy/projects/:id/data/:file/rows',
+    'GET /api/deploy/projects/:id/data/:file/migrations'
+];
+
+test('an administrator who does not own the source cannot tell its preview from no project', async () => {
+    assert.ok(ADMIN_PROJECT_ROUTES.includes('GET /api/deploy/projects/:id/tls/certificate'));
+    const differ = [];
+    for (const key of ADMIN_PROJECT_ROUTES) {
+        if (NEEDS_DATABASE.includes(key)) continue;
+        const answers = [];
+        for (const id of ['site-a-preview', 'site-a-zq-missing']) {
+            answers.push(await call(key, request('m1', {
+                params: { id, file: 'x', key: 'X' }, body: {}, query: {}, role: 'admin'
+            })));
+        }
+        if (JSON.stringify(answers[0]) !== JSON.stringify(answers[1])) {
+            differ.push(`${key}: ${answers.map((a) => `${a.status} ${a.body && a.body.error}`).join(', ')}`);
+        }
+    }
+    assert.deepStrictEqual(differ, []);
+    assert.ok(projectStore.getProject(pathsFor('alpha'), 'site-a-preview'), 'the preview is still there');
+});
+
+test('with Deploy turned off, a member cannot tell a hidden preview from no project', async () => {
+    const reads = MEMBER_READS.filter((key) => key.split(' ')[1].startsWith('/api/deploy/projects/:id'));
+    assert.strictEqual(reads.length, 3, reads.join('\n'));
+    const before = process.env.AEGIS_DEPLOY_ENABLED;
+    process.env.AEGIS_DEPLOY_ENABLED = '0';
+    try {
+        const differ = [];
+        for (const key of reads) {
+            const answers = [];
+            for (const id of ['site-a-preview', 'site-m-preview', 'site-a-zq-missing']) {
+                answers.push(await call(key, request('m1', { params: { id }, query: {} })));
+            }
+            if (answers.some((a) => JSON.stringify(a) !== JSON.stringify(answers[2]))) {
+                differ.push(`${key}: ${answers.map((a) => `${a.status} ${a.body && a.body.error}`).join(', ')}`);
+            }
+        }
+        assert.deepStrictEqual(differ, []);
+    } finally {
+        process.env.AEGIS_DEPLOY_ENABLED = before;
+    }
+});
+
+test('an administrator cannot cancel a deployment of a preview they cannot see', async () => {
+    const run = runs.start({
+        slug: 'alpha', tenantPaths: pathsFor('alpha'), projectId: 'site-a-preview',
+        projectName: 'site-a-preview', branch: 'zq-other-branch', trigger: 'manual', actor: 'a1@example.test'
+    });
+    try {
+        const hidden = await call('POST /api/deploy/runs/:id/cancel',
+            request('m1', { params: { id: run.id }, role: 'admin' }));
+        const unknown = await call('POST /api/deploy/runs/:id/cancel',
+            request('m1', { params: { id: 'zqmissingrun0001' }, role: 'admin' }));
+        assert.deepStrictEqual(hidden, unknown);
+        assert.deepStrictEqual(hidden, { status: 404, body: { success: false, error: 'unknown_run' } });
+        assert.strictEqual(run.controller.signal.aborted, false, 'the deployment was cancelled');
+
+        const owner = await call('POST /api/deploy/runs/:id/cancel',
+            request('a1', { params: { id: run.id } }));
+        assert.strictEqual(owner.status, 200, JSON.stringify(owner.body));
+        assert.strictEqual(run.controller.signal.aborted, true);
+    } finally {
+        if (!run.endedAt) runs.finish(run, 'cancelled', 'cancelled');
+    }
+});
