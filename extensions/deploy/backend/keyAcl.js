@@ -395,7 +395,13 @@ function sddlMask(text) {
 
 /** `{ protected, entries }` of the DACL of `target`. Throws `key_acl_failed`. */
 function readDacl(target, run) {
-    const line = daclLine(saveSddl(target, run));
+    // A SACL part, when icacls could read one, is not ours to judge.
+    const line = daclLine(saveSddl(target, run)).replace(/S:.*$/, '');
+    // Flags, then whole entries, then nothing: anything else is a list this
+    // reader does not understand, and refusing is the only safe reading.
+    if (!/^D:(?:P|AI|AR|NO_ACCESS_CONTROL)*(?:\([^()]*\))*$/.test(line)) {
+        throw fail(`${target} holds an access list this reader cannot read: ${line}`);
+    }
     const flags = (/^D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)/.exec(line)[1].match(/P|AI|AR|NO_ACCESS_CONTROL/g)) || [];
     const found = [...line.matchAll(/\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)/g)];
     if (found.length !== (line.match(/\(/g) || []).length) throw fail(`${target} holds an entry this reader cannot name: ${line}`);
@@ -462,21 +468,28 @@ function isExact(dacl, entries) {
  * folder holds, and never through a link in it.
  */
 function exactDacl(target, entries, { run = defaultRun } = {}) {
+    const wanted = new Set(entries.map((e) => e.sid));
+    // The foreign entries go first, then the grant: a grant that succeeded
+    // beside a removal that failed would leave a list that reads as just set.
+    // Checked again after the grant, before the list is read for the last time.
+    const removeForeign = () => {
+        const dacl = readDacl(target, run);
+        const allow = [...new Set(dacl.entries.filter((e) => e.type === 'A' && !wanted.has(e.sid)).map((e) => e.sid))];
+        const deny = [...new Set(dacl.entries.filter((e) => e.type === 'D').map((e) => e.sid))];
+        try {
+            if (allow.length) run('icacls', [target, '/remove:g', ...allow.map((s) => `*${s}`), '/L']);
+            if (deny.length) run('icacls', [target, '/remove:d', ...deny.map((s) => `*${s}`), '/L']);
+        } catch (e) {
+            throw fail(`icacls could not remove foreign entries on ${target}`, stderrOf(e));
+        }
+    };
+    removeForeign();
     try {
         run('icacls', [target, '/inheritance:r', '/grant:r', ...entries.map(grantFor), '/L']);
     } catch (e) {
         throw fail(`icacls could not set the access list of ${target}`, stderrOf(e));
     }
-    const wanted = new Set(entries.map((e) => e.sid));
-    const dacl = readDacl(target, run);
-    const allow = [...new Set(dacl.entries.filter((e) => e.type === 'A' && !wanted.has(e.sid)).map((e) => e.sid))];
-    const deny = [...new Set(dacl.entries.filter((e) => e.type === 'D').map((e) => e.sid))];
-    try {
-        if (allow.length) run('icacls', [target, '/remove:g', ...allow.map((s) => `*${s}`), '/L']);
-        if (deny.length) run('icacls', [target, '/remove:d', ...deny.map((s) => `*${s}`), '/L']);
-    } catch (e) {
-        throw fail(`icacls could not remove foreign entries on ${target}`, stderrOf(e));
-    }
+    removeForeign();
     if (!isExact(readDacl(target, run), entries)) {
         let left = '';
         try { left = ` (left: ${daclLine(saveSddl(target, run))})`; } catch (_) { /* the message is enough */ }
