@@ -38,6 +38,25 @@ const path = require('path');
 const ID = 'account-tiering';
 const TREE = process.env.AEGIS_TREE ? path.resolve(process.env.AEGIS_TREE) : null;
 
+function realDir(p) {
+    try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+
+// The extension folder these tests belong to: `extensions/<id>`.
+const TESTED = realDir(path.join(__dirname, '..', '..'));
+
+function samePath(a, b) {
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+// What to do, in one line: a scratch data root that links to this tree, never
+// a change to the installed copy, which the dashboard on this machine serves.
+function linkHint() {
+    return `Set AEGIS_DATA_ROOT to a scratch data root whose extensions\\${ID} is a junction to this tree: `
+        + `mklink /J "<root>\\extensions\\${ID}" "${TESTED}". `
+        + 'Remove it afterwards with rmdir on the junction, never a recursive delete.';
+}
+
 function helper(tree, name) {
     return path.join(tree, 'frontend', 'tests', 'helpers', name);
 }
@@ -83,12 +102,18 @@ function resolve() {
     // bug.
     const overlay = path.join(dataExtensions(), ID, 'frontend');
     if (!fs.existsSync(overlay)) {
-        return {
-            available: false,
-            why: `core's harness serves extensions from ${dataExtensions()}, so junction this `
-                + `repository's copy into it: mklink /J "${path.join(dataExtensions(), ID)}" `
-                + `"<repo>\\extensions\\${ID}"`
-        };
+        return { available: false, why: `core's harness serves extensions from ${dataExtensions()}, `
+            + `which holds no ${ID}. ${linkHint()}` };
+    }
+
+    // And it must be this tree's copy, compared as real paths: with the default
+    // data root the overlay is whatever release is installed on the machine, and
+    // an old page that still passes would read as a green run of this one. Same
+    // guard as Deploy's harness.
+    const served = realDir(path.join(dataExtensions(), ID));
+    if (!samePath(served, TESTED)) {
+        throw new Error(`the ${ID} page served from ${served} is not the one under test (${TESTED}). `
+            + linkHint());
     }
 
     // Named rather than spread, so adding a fourth import from the harness is a
@@ -98,4 +123,13 @@ function resolve() {
     return { available: true, why: null, serveFrontend, launchBrowser, openPage, DEFAULT_API_BODY };
 }
 
-module.exports = resolve();
+/**
+ * In a release a skip is a failure, as in Deploy's harness: a run that skipped
+ * the page tests says nothing about whether the page still renders.
+ */
+const resolved = resolve();
+if (!resolved.available && process.env.AEGIS_REQUIRE_PAGE_TESTS === '1') {
+    throw new Error(`page tests are required in a release and cannot run: ${resolved.why}`);
+}
+
+module.exports = resolved;
