@@ -350,7 +350,8 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         execFileSync('schtasks', ['/create', '/tn', name, '/sc', 'once', '/st', '23:59', '/tr', 'ping -n 600 127.0.0.1',
             '/ru', account, '/rp', machineStore.getBuildAccountSecret(account), '/f'], { stdio: 'ignore' });
         execFileSync('schtasks', ['/run', '/tn', name], { stdio: 'ignore' });
-        const until = Date.now() + 15000;
+        // The first logon of the account by the scheduler takes some fifteen seconds.
+        const until = Date.now() + 60000;
         while (!alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
         assert.ok(alive() >= 1, 'the task started nothing: this test would prove nothing');
         const ended = await endAccount(account, { log: (l) => st.diagnostic(l) });

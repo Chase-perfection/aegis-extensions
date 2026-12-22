@@ -247,6 +247,7 @@ function purgeDeps(over) {
         ran,
         platform: 'win32',
         accounts: () => ['run-a'],
+        settle: async () => { },
         sidOf: async (a) => (a === 'run-a' ? RUN_A : 'S-1-5-21-1-2-3-9999'),
         acl: fakeAcl({ data: [RUN_A], 3200: [RUN_A] }),
         runAs: async ({ account, target }) => {
@@ -318,6 +319,21 @@ test('a pinned data folder and a legacy one left aside are removed as the accoun
     assert.deepStrictEqual(await projectStore.purgeParked(parked, deps), { removed: true });
     assert.deepStrictEqual(ran.sort(), [['run-a', '3200'], ['run-a', 'data'], ['run-a', aside]]);
     assert.deepStrictEqual(fs.readdirSync(sites), []);
+});
+
+// The check at start ends every process of an account, the removal of a
+// deleted project among them: cut short, it would end as a residue.
+test('the account is settled before it removes anything, and one that is not leaves the folder for the next sweep', async () => {
+    const { tenantPaths } = tenantWith('settle');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'settle', { purge: (p) => { parked = p; } });
+    const steps = [];
+    const deps = purgeDeps({ settle: async (a) => { steps.push(`settle ${a}`); throw new Error('still there'); } });
+    assert.deepStrictEqual(await projectStore.purgeParked(parked, deps), { busy: true });
+    assert.deepStrictEqual([steps, deps.ran], [['settle run-a'], []]);
+    assert.ok(fs.existsSync(path.join(parked, 'data', 'db.json')), 'touched before the account was settled');
+    const again = purgeDeps({ settle: async (a) => { steps.push(`settle ${a}`); } });
+    assert.deepStrictEqual(await projectStore.purgeParked(parked, again), { removed: true });
 });
 
 test('a keep file in a data folder that is not pinned is the account\'s: the backend does not remove it', async () => {
