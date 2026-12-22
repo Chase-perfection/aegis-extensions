@@ -8,6 +8,13 @@
 # localised text is read. Exit 3: the account does not exist. Any other failure
 # exits non-zero, and the caller then uses nothing of the account.
 $ErrorActionPreference = 'Stop'
+# Loaded by path, nothing looked up: with the small environment this runs in,
+# the first command of a module made PowerShell read every module on the host,
+# twenty seconds on some.
+$PSModuleAutoLoadingPreference = 'None'
+foreach ($m in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'BitsTransfer') {
+    if ($m -ne 'BitsTransfer' -or [IO.Directory]::Exists("$PSHOME\Modules\$m")) { Import-Module "$PSHOME\Modules\$m\$m.psd1" }
+}
 trap { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 
 $short = $env:AEGIS_END_ACCOUNT
@@ -24,9 +31,9 @@ try {
 [Diagnostics.Process]::EnterDebugMode()
 
 function Get-AccountProcess { @(Get-Process -IncludeUserName | Where-Object { $_.UserName -eq $full }) }
-# Through the scheduler's own interface: Get-ScheduledTask took ten times as
-# long, twenty seconds of each build on a slow host. Hidden tasks included. A
-# task whose definition cannot be read cannot run either.
+# Through the scheduler's own interface, several times faster than
+# Get-ScheduledTask. Hidden tasks included. A task whose definition cannot be
+# read cannot run either.
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 function Get-AccountTask {
@@ -60,7 +67,7 @@ for ($round = 0; $round -lt 4; $round++) {
         try { [void]$p.WaitForExit(5000) } catch { }
     }
     $tasks = @(Get-AccountTask)
-    foreach ($t in $tasks) { 
+    foreach ($t in $tasks) {
         try { $t.Task.Stop(0) } catch { }
         try { $t.Folder.DeleteTask($t.Task.Name, 0) } catch { }
     }
