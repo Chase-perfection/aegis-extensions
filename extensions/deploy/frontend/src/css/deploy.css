@@ -2709,3 +2709,22 @@ button.dep-listrow {
 .dep-perf-details { margin-top: var(--space-lg); }
 .dep-perf-details summary { cursor: pointer; font-size: var(--text-sm); }
 .dep-perf-hit { fill: transparent; stroke: none; }
+
+/* --- Inline forms of the program access and data files sections ----------- */
+
+/* Same line as `.dep-branch-form`, under a name of its own: tests and code find
+   the branch field by that class, and these forms are not it. */
+.dep-inline-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+}
+
+.dep-inline-form .dep-input {
+    flex: 1 1 14rem;
+    margin-bottom: 0;
+    min-width: 0;
+    max-width: 28rem;
+}

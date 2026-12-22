@@ -1670,6 +1670,7 @@ Under the tenant's deploy folder, one folder per project:
 | `data.pin.json` | Which `data` folder holds the keep file, by file id | Nothing |
 | `data.legacy-<hex>/` | Only after an update: what the account could not move out of a `data` made before the keep file. Never walked by Aegis; an administrator empties it | What it had |
 | `shots/` | The card thumbnail | Nothing |
+| `transfers/` | Files on their way into or out of `data/`, for the time of one upload or download | Nothing |
 | `pin-logs/` | The logs of the account moving a legacy `data`, removed after each move | Nothing |
 | `run-home/<port>/` | The process's own profile: `TEMP`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`. One per internal port, because the outgoing and incoming versions of a push run side by side. Aegis makes `Temp` and `AppData` in a new home before the account has a right on it; when they are missing, the start command makes them again, as the account | Modify |
 | `run-logs/<port>.log` | The application's output, one file per internal port. The logs of ports no version runs on any more are removed at the next start | Nothing |
@@ -1924,7 +1925,55 @@ sessions of a site, or of one person on it, from the Authentication tab
 
 These five names are the proxy's public interface. Changing one breaks every
 deployed application reading it, so they are fixed here rather than in the code
-that writes them.
+that writes them. `X-Aegis-Client`, below, is the sixth.
+
+### A program on a protected site
+
+A program with no person in front of it (an agent on a workstation, a script)
+cannot use the sign-in form. A tenant administrator gives it a **program access
+token** instead, in the project's Settings, Program access section.
+
+| Route | Does |
+|---|---|
+| `GET /api/deploy/projects/:id/access-tokens` | The tokens: name, prefixes, created (when, by whom), expiry, revoked, last use (time, address). Never the value |
+| `POST /api/deploy/projects/:id/access-tokens` | `{ name, prefixes: ["/api/agent/"], expiresAt? }`. Answers 201 with the record and `secret`, the only time the value is shown |
+| `DELETE /api/deploy/projects/:id/access-tokens/:tokenId` | Revokes it. The next request with it is refused |
+
+Tenant administrator only, all three. Create and revoke go to the tenant's
+activity ledger (`deploy.token.create`, `deploy.token.revoke`) with the name and
+prefixes, never the value. Refusals: `bad_token_name`, `bad_token_prefixes`,
+`bad_token_expiry`, `token_name_taken`, `too_many_tokens` (100 active per
+site), `unknown_token`.
+
+The program sends `Authorization: Bearer <token>`. At the gate:
+
+- Over TLS only. A clear request is refused `site_not_tls` before the token is
+  read, the same answer a browser gets. No `X-Forwarded-Proto` is trusted.
+- A prefix is matched on a path boundary: `/api/agent` covers `/api/agent` and
+  `/api/agent/x`, never `/api/agents`. A request path containing a dot segment,
+  `//`, a backslash or an encoded `.`, `/` or `\` matches nothing. `/__aegis` can
+  never be granted, so a token cannot reach the sign-in form or open a session.
+- Allowed: the request goes to the site with `X-Aegis-Client: <token name>`
+  (percent-encoded like the other identity headers) and none of the person
+  headers, even when a session cookie rides along. No CSRF check: no cookie is
+  involved, so a browser cannot send one on someone's behalf. The
+  `Authorization` header is removed: the site never holds the value.
+- Refused: `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer`, never
+  a redirect, nothing proxied. An unknown, revoked or expired value counts
+  against the address like a bad password; five in a row lock it for a minute
+  (`429 too_many_attempts`, `Retry-After`). A valid token on a path it was not
+  given is refused without counting.
+- A bearer value without the shape of a token belongs to the site's own
+  application. With an open session it goes through to it, as before tokens
+  existed; without one the answer is the same 401, and does not count.
+- `X-Aegis-Client` sent by a client is removed on every site, like the other
+  identity headers, so an application may trust it.
+
+The value is 32 random bytes (`aeg_` and 43 base64url characters), stored as a
+SHA-256 verifier in `sites/<id>/site-access-tokens.json`. It appears in no log
+line, error or page after creation. Records are read on each request, so a
+revocation or an expiry applies at once. The last-use stamp is written at most
+once a minute per token, or when the address changes.
 
 ### Which paths are private
 
@@ -2269,6 +2318,60 @@ Refusals: `bad_file`, `unknown_file`, `not_a_database`, `unknown_table`,
 Nothing here writes. An editable grid needs a primary-key story for tables that
 have none, and that is a decision worth making on its own rather than smuggling
 in behind a read path.
+
+### Putting a file there
+
+A site sometimes needs a file in `data/` that is not in its repository and that
+it does not create itself: an executable it offers for download, a seed file, a
+certificate it reads. The Files section of the Data tab puts it there, for a
+tenant administrator, without access to the host's file system.
+
+| Route | Does |
+|---|---|
+| `GET /api/deploy/projects/:id/files?path=` | One folder: `entries` (name, `type` file, folder or link, bytes, modified), folders first, at most 1000. `running` says whether the site's process runs |
+| `PUT /api/deploy/projects/:id/files?path=&replace=1` | The request body is the file (`application/octet-stream`). Missing folders are created. A file that exists is refused `file_exists` (409) unless `replace=1`. Answers `{ path, bytes, sha256, replaced }` |
+| `GET /api/deploy/projects/:id/files/download?path=` | The file, as an attachment |
+| `DELETE /api/deploy/projects/:id/files?path=` | Deletes one file, never a folder |
+| `GET`, `PUT /api/deploy/files/settings` | The tenant's upload limit, `{ uploadLimitMb }`, 1 to 4096, 200 by default |
+
+Tenant administrator only, all of them. Upload, replace and delete go to the
+activity ledger (`deploy.file.upload`, `deploy.file.replace`,
+`deploy.file.delete`) and to the console, with the user, the path, the size and
+the SHA-256 of the file (of the removed file, for a delete).
+
+What keeps a path inside `data/` (`projectFiles.js`):
+
+- `path` is relative and `/`-separated, 8 segments at most. Each segment is
+  letters, digits, space and `. _ - ( ) +`, starts with a letter, a digit or
+  `_`, and does not end with a dot or a space. So no `..`, no leading dot, no
+  drive, no colon (no alternate data stream), no backslash. A path is refused
+  (`bad_path`), never cleaned into another one.
+- A symlink, a junction or a mount point anywhere on the way is refused, never
+  followed. Links are listed as `link` and cannot be opened.
+- The site account writes this folder and may swap a subfolder for a junction
+  after that check. So `build/dataFile.js` writes, reads and deletes by handle:
+  each folder is opened from the handle of its parent, and a link is refused
+  when it is opened. A listing has only the check: a swap at the right moment
+  could show the names and sizes of another folder, never its content.
+- A file with a second name (a hard link) is neither downloaded nor deleted.
+
+An upload over the limit is refused `too_large` (413) from its
+`Content-Length` before a byte is written, and again while streaming if the
+body is longer than declared. It is received in the project's `transfers`
+folder, which the site cannot open, then copied beside its target and renamed
+over it, so a cut upload leaves the old file whole and no partial file behind.
+A download is copied there first too. Either needs free space for one more copy
+of the file (`disk_full`, 507). A file the site holds open may refuse a replace
+or a delete (`file_busy`, 409).
+
+The project's database file (`dbFile`, `app.db` by default) and its `-wal`,
+`-shm` and `-journal` files cannot be replaced or deleted while the process
+runs (`db_in_use`, 409).
+
+A file lands in `data/`, so the running site sees it at once, with no
+redeployment, and it survives a deployment, a rollback and a promotion like
+everything else there. It inherits the `(OI)(CI)(M)` grant Aegis puts on
+`data/` before each start.
 
 ## A database of the project's own
 

@@ -3331,7 +3331,7 @@
         // Shown on a preview too: a preview writes its own data folder, under
         // its own id, and looking at what a branch wrote is most of why anyone
         // deploys one.
-        { id: 'data', labelKey: 'deploy_tab_data', labelFallback: 'Data', render: dataPanel, hiddenForPreview: false },
+        { id: 'data', labelKey: 'deploy_tab_data', labelFallback: 'Data', render: dataTab, hiddenForPreview: false },
         { id: 'domains', labelKey: 'deploy_tab_domains', labelFallback: 'Domains', render: domainsTab, hiddenForPreview: true },
         // Shown on a preview too: a preview is its own project record with its
         // own auth, and a branch under review is exactly what somebody wants to
@@ -3748,6 +3748,8 @@
 
         // What the site says to its visitors (deploy-notices.js).
         if (window.DeployNotices) wrap.appendChild(window.DeployNotices.section(project));
+        // The tokens a program uses instead of the sign-in form (deploy-site-tokens.js).
+        if (window.DeploySiteTokens) wrap.appendChild(window.DeploySiteTokens.section(project));
 
         wrap.appendChild(el('h2', 'dep-subtitle', tr('deploy_branch_title', 'Tracked branch')));
         if (project.parentId) {
@@ -4584,6 +4586,13 @@
      * colleague, and putting them in the URL would make every sort a history
      * entry to press Back through.
      */
+    /** The Data tab: the databases, then the files (deploy-data-files.js). */
+    function dataTab(project) {
+        var node = dataPanel(project);
+        if (window.DeployDataFiles && node) node.appendChild(window.DeployDataFiles.section(project));
+        return node;
+    }
+
     function dataPanel(project) {
         // A project whose data moved to a database has no file to open here.
         // It gets the summary and the link to the database's own console.

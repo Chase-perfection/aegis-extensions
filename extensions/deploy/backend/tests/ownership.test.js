@@ -373,7 +373,14 @@ const SITE = new Set([
     'POST /api/deploy/projects/:id/storage/switch',
     'GET /api/deploy/projects/:id/storage/summary',
     'POST /api/deploy/projects/:id/egress',
-    'DELETE /api/deploy/projects/:id/egress'
+    'DELETE /api/deploy/projects/:id/egress',
+    'GET /api/deploy/projects/:id/access-tokens',
+    'POST /api/deploy/projects/:id/access-tokens',
+    'DELETE /api/deploy/projects/:id/access-tokens/:tokenId',
+    'GET /api/deploy/projects/:id/files',
+    'GET /api/deploy/projects/:id/files/download',
+    'PUT /api/deploy/projects/:id/files',
+    'DELETE /api/deploy/projects/:id/files'
 ]);
 const TENANT = new Set([
     'POST /api/deploy/webhook',
@@ -397,7 +404,9 @@ const TENANT = new Set([
     'POST /api/deploy/auth/test',
     'POST /api/deploy/auth/certificate',
     'POST /api/deploy/auth/trust',
-    'DELETE /api/deploy/auth/trust'
+    'DELETE /api/deploy/auth/trust',
+    'GET /api/deploy/files/settings',
+    'PUT /api/deploy/files/settings'
 ]);
 
 test('every route is declared on the source side, the site side or the tenant side', () => {

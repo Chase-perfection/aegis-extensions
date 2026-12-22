@@ -58,6 +58,8 @@ const authMethods = require('./authMethods');
 const directoryHint = require('./directoryHint');
 const ldap = require('./ldap');
 const siteAuth = require('./siteAuth');
+const siteTokens = require('./siteTokens');
+const projectFiles = require('./projectFiles');
 const firewall = require('./firewall');
 const siteConfig = require('./siteConfig');
 const siteNotices = require('./siteNotices');
@@ -731,7 +733,7 @@ function rememberRoleChecks(requireRole) {
     return { requireRole: remembering, isRoleCheck: (handler) => checks.has(handler) };
 }
 
-function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot }) {
+function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writableDb, resolveChrome, puppeteer, postgres, reauthenticate, recordSiteEvent, trustedRoot, recordActivity }) {
     // Every route on one project goes through this check, right after its
     // opt-in and role checks if it has them. A preview's id is derived from
     // its branch, so it is guessable, and a route that read the record
@@ -3739,6 +3741,161 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         siteAuth.invalidate(req.tenant.slug, null);
         console.log(`[Deploy] ${req.tenant.slug}: pinned authorities removed by ${req.user.email}`);
         return res.json({ success: true, ldap: ldapView(stored) });
+    });
+
+    /**
+     * Program access tokens of one site (siteTokens.js), for a tenant
+     * administrator. The secret is in the answer to the POST and nowhere else:
+     * not in the list, not in a log line, not in the activity ledger.
+     */
+    function tokenActivity(req, project, action, token) {
+        if (typeof recordActivity !== 'function') return;
+        recordActivity(req, 'admin', `deploy.token.${action}`, {
+            system: 'deploy', project: project.id, token: token.name, prefixes: token.prefixes
+        });
+    }
+
+    router.get('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        return res.json({ success: true, tokens: siteTokens.list(req.tenantPaths, project.id) });
+    });
+
+    router.post('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        const body = req.body || {};
+        let created;
+        try {
+            created = siteTokens.create(req.tenantPaths, project.id,
+                { name: body.name, prefixes: body.prefixes, expiresAt: body.expiresAt }, req.user && req.user.email);
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}/${project.id}: access token not saved: ${e.message}`);
+            return res.status(500).json({ success: false, error: 'token_write_failed' });
+        }
+        if (created.error) return res.status(400).json({ success: false, error: created.error });
+        console.log(`[Deploy] ${req.tenant.slug}/${project.id}: access token "${siteAuth.safeLog(created.name)}" created by ${siteAuth.safeLog(req.user && req.user.email)}`);
+        tokenActivity(req, project, 'create', created);
+        return res.status(201).json({ success: true, token: created });
+    });
+
+    router.delete('/api/deploy/projects/:id/access-tokens/:tokenId', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return;
+        let revoked;
+        try {
+            revoked = siteTokens.revoke(req.tenantPaths, project.id, req.params.tokenId);
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}/${project.id}: access token not revoked: ${e.message}`);
+            return res.status(500).json({ success: false, error: 'token_write_failed' });
+        }
+        if (!revoked) return res.status(404).json({ success: false, error: 'unknown_token' });
+        console.log(`[Deploy] ${req.tenant.slug}/${project.id}: access token "${siteAuth.safeLog(revoked.name)}" revoked by ${siteAuth.safeLog(req.user && req.user.email)}`);
+        tokenActivity(req, project, 'revoke', revoked);
+        return res.json({ success: true, token: revoked });
+    });
+
+    /**
+     * Files of a project's data folder (projectFiles.js), for a tenant
+     * administrator: browse, upload, download, delete. The path travels as
+     * `?path=` relative to `data/`, and every write goes to the activity ledger
+     * with the user, the path, the size and a SHA-256.
+     */
+    function filesError(res, e, project, req) {
+        if (e && e.code && e.status) return res.status(e.status).json({ success: false, error: e.code });
+        console.error(`[Deploy] ${req.tenant.slug}/${project ? project.id : '?'}: data files: ${e && e.message}`);
+        return res.status(500).json({ success: false, error: 'files_failed' });
+    }
+
+    function fileActivity(req, project, action, done) {
+        console.log(`[Deploy] ${req.tenant.slug}/${project.id}: data file ${action} ${siteAuth.safeLog(done.path)} (${done.bytes} bytes, sha256 ${done.sha256}) by ${siteAuth.safeLog(req.user && req.user.email)}`);
+        if (typeof recordActivity !== 'function') return;
+        recordActivity(req, 'admin', `deploy.file.${action}`, {
+            system: 'deploy', project: project.id, path: done.path, bytes: done.bytes, sha256: done.sha256
+        });
+    }
+
+    router.get('/api/deploy/files/settings', requireOptIn, requireRole('admin'), (req, res) => {
+        return res.json(Object.assign({ success: true, maxUploadLimitMb: projectFiles.MAX_LIMIT_MB },
+            projectFiles.readSettings(req.tenantPaths)));
+    });
+
+    router.put('/api/deploy/files/settings', requireOptIn, requireRole('admin'), (req, res) => {
+        try {
+            const saved = projectFiles.writeSettings(req.tenantPaths, { uploadLimitMb: (req.body || {}).uploadLimitMb });
+            console.log(`[Deploy] ${req.tenant.slug}: data file upload limit set to ${saved.uploadLimitMb} MB by ${siteAuth.safeLog(req.user && req.user.email)}`);
+            return res.json(Object.assign({ success: true }, saved));
+        } catch (e) { return filesError(res, e, null, req); }
+    });
+
+    router.get('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return undefined;
+        try {
+            return res.json(Object.assign({ success: true, running: runtime.isRunning(req.tenant.slug, project.id) },
+                projectFiles.list(req.tenantPaths, project.id, req.query.path)));
+        } catch (e) { return filesError(res, e, project, req); }
+    });
+
+    router.get('/api/deploy/projects/:id/files/download', requireOptIn, requireRole('admin'), async (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return undefined;
+        let file;
+        try { file = await projectFiles.fileFor(req.tenantPaths, project.id, req.query.path); } catch (e) { return filesError(res, e, project, req); }
+        res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': file.bytes,
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'no-store'
+        });
+        // The copy goes once its stream is closed, whether it was sent or cut.
+        const body = fs.createReadStream(file.full).on('error', () => res.destroy()).on('close', file.end);
+        res.on('close', () => body.destroy());
+        return body.pipe(res);
+    });
+
+    router.put('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), async (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return undefined;
+        // The bytes are read from the request stream. A JSON or form body was
+        // already parsed by core and is not a file.
+        if (req._body || req.readableEnded) return res.status(415).json({ success: false, error: 'bad_content_type' });
+        const declared = req.headers['content-length'] === undefined ? NaN : Number(req.headers['content-length']);
+        let prepared;
+        try {
+            prepared = projectFiles.prepareUpload(req.tenantPaths, project, req.query.path, {
+                declaredBytes: declared, replace: req.query.replace === '1',
+                running: runtime.isRunning(req.tenant.slug, project.id)
+            });
+        } catch (e) {
+            // Refused before a byte is written. The connection is closed after
+            // the answer, so the client stops sending what nobody will read.
+            res.setHeader('Connection', 'close');
+            return filesError(res, e, project, req);
+        }
+        try {
+            const done = await projectFiles.writeUpload(prepared, req);
+            fileActivity(req, project, done.replaced ? 'replace' : 'upload', done);
+            return res.status(done.replaced ? 200 : 201).json({ success: true, file: done });
+        } catch (e) {
+            if (!res.headersSent) {
+                res.setHeader('Connection', 'close');
+                return filesError(res, e, project, req);
+            }
+            return undefined;
+        }
+    });
+
+    router.delete('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), async (req, res) => {
+        const project = projectOr404(req, res);
+        if (!project) return undefined;
+        try {
+            const done = await projectFiles.remove(req.tenantPaths, project, req.query.path,
+                { running: runtime.isRunning(req.tenant.slug, project.id) });
+            fileActivity(req, project, 'delete', done);
+            return res.json({ success: true, file: done });
+        } catch (e) { return filesError(res, e, project, req); }
     });
 
     /**

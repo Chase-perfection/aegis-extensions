@@ -174,7 +174,7 @@ function withoutHopByHop(headers) {
  * of aegis-extensions: the day a deployed project reads one of them, the name
  * stops being ours to change.
  */
-const IDENTITY_HEADERS = ['X-Aegis-User', 'X-Aegis-Name', 'X-Aegis-Groups', 'X-Aegis-Admin', 'X-Aegis-Resources'];
+const IDENTITY_HEADERS = ['X-Aegis-User', 'X-Aegis-Name', 'X-Aegis-Groups', 'X-Aegis-Admin', 'X-Aegis-Resources', 'X-Aegis-Client'];
 const IDENTITY_LOWER = IDENTITY_HEADERS.map((n) => n.toLowerCase());
 const PROXY_KEY_HEADER = 'X-Aegis-Proxy-Key';
 
@@ -320,6 +320,14 @@ function proxyTo(req, res, target, ctx) {
         headers['accept-encoding'] = 'identity';
         delete headers['if-none-match'];
         delete headers['if-modified-since'];
+    }
+    // A program let in by its access token (siteAuth.tokenGate): its name, and
+    // no person, whatever cookie came along.
+    // The token itself stops here: an application that logs its request headers
+    // would otherwise write it down.
+    if (req.aegisClient) {
+        headers['X-Aegis-Client'] = encodeIdentity(req.aegisClient);
+        delete headers.authorization;
     }
     let identity = null;
     try {

@@ -4,6 +4,24 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+New:
+
+- A program can reach a protected site without the sign-in form. A tenant
+  administrator creates a program access token in the project's Settings,
+  limited to path prefixes, with an optional expiry, and revokes it there. The
+  program sends `Authorization: Bearer <token>` over HTTPS; the site receives
+  its name in `X-Aegis-Client`. The value is shown once and stored as a hash.
+  Bad tokens lock the address like bad passwords. `DEPLOY-CONTRACT.md` § "A
+  program on a protected site".
+- A tenant administrator puts files in a project's data folder from the Data
+  tab: browse, upload into a subfolder, replace after confirmation, download,
+  delete. The site sees a file at once, without redeploying. Each upload,
+  replacement and deletion goes to the activity log with the user, the path,
+  the size and a SHA-256. Uploads are capped per tenant, 200 MB by default.
+  Paths stay inside the folder and links are never followed, even one the site
+  puts in place during the transfer.
+  `DEPLOY-CONTRACT.md` § "Putting a file there".
+
 Breaking changes:
 
 - `AEGIS_DATA_DIR` holds a file `.aegis-keep` an application can neither read,
@@ -40,6 +58,11 @@ Other changes:
   same is done once for every site account, before the first site starts after
   the service does. An account something is still left of builds or serves
   nothing, and a host where this cannot be checked runs no build.
+- Security: a static site answers a file only under its exact name. An encoded
+  backslash, an alternate data stream, a trailing dot or a short 8.3 name no
+  longer reaches a file the site did not mean to serve.
+- Security: a build output or a served folder reached through a junction is
+  refused, where only the last folder of the path was checked.
 - Deleting a project removes its `.aegis-keep` file and its `data.legacy-*`
   folders.
 - Security: a folder above a site's or a build's folders, under the data
