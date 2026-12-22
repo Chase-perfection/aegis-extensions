@@ -86,7 +86,7 @@ function classify(facts, rules, overrides) {
         parents.get(m.member).push(m.group);
     }
     const byOverride = new Map((overrides || []).map((o) => [o.sid, o]));
-    const ordered = [...(rules || [])].sort((a, b) => a.position - b.position);
+    const ordered = (rules || []).toSorted((a, b) => a.position - b.position);
     const cache = new Map();
 
     const out = new Map();

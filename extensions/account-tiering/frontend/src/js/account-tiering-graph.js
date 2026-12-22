@@ -97,7 +97,7 @@
         const visMList = [];
         const colM = [];
         allM.forEach((M) => { (Object.keys(M.groups).some((k) => visG[k]) ? visMList : colM).push(M); });
-        const sortA = A.slice().sort((p, q) => (p.acc.effective - p.acc.planned) - (q.acc.effective - q.acc.planned)
+        const sortA = A.toSorted((p, q) => (p.acc.effective - p.acc.planned) - (q.acc.effective - q.acc.planned)
             || String(p.acc.name).localeCompare(String(q.acc.name)));
         let visAList = sortA;
         let colA = [];
@@ -139,8 +139,8 @@
         const outs = {};
         const ins = {};
         edges.forEach((e) => { (outs[e.from] = outs[e.from] || []).push(e.to); (ins[e.to] = ins[e.to] || []).push(e.from); });
-        const col2 = visMList.slice()
-            .sort((p, q) => p.m.tier - q.m.tier || cnt(q.accs) - cnt(p.accs) || p.order - q.order)
+        const col2 = visMList
+            .toSorted((p, q) => p.m.tier - q.m.tier || cnt(q.accs) - cnt(p.accs) || p.order - q.order)
             .map((M) => 'm:' + M.key);
         if (colM.length) col2.push('cl:m');
         col2.forEach((id, i) => { y[id] = TOP + 36 + i * ROW; });

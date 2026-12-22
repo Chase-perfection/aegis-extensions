@@ -92,7 +92,7 @@
         byId('ni-account-input').value = state.account ? state.account.account : '';
         byId('ni-account-secret').value = '';
         byId('ni-account-password').value = '';
-        byId('ni-account-results').innerHTML = '';
+        byId('ni-account-results').replaceChildren();
         byId('ni-account-current').textContent = state.account
             ? state.account.account
             : (state.serviceIdentity || T('ni_account_service', 'identité du service'));
@@ -230,7 +230,7 @@
     async function test() {
         if (state.busy) return;
         setBusy(true);
-        byId('ni-account-results').innerHTML = '';
+        byId('ni-account-results').replaceChildren();
         setMessage(T('ni_account_testing', 'Test des accès : annuaire, DHCP, DNS…'));
         try {
             const res = await window.api('/api/inventory/account/check', {

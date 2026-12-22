@@ -310,7 +310,7 @@
         const wrap = byId('ni-cards');
         if (!wrap) return;
         const s = selectedSubnet();
-        if (!s) { wrap.innerHTML = ''; return; }
+        if (!s) { wrap.replaceChildren(); return; }
 
         // DHCP card
         let dhcpCard;
@@ -797,8 +797,8 @@
         L.push('Inventaire         : ' + state.subnets.length + ' réseau(x), ' + state.ips.length + ' adresse(s)');
         L.push('');
 
-        const entries = state.diagnostics.slice()
-            .sort((a, b) => statusRank(b.status) - statusRank(a.status));
+        const entries = state.diagnostics
+            .toSorted((a, b) => statusRank(b.status) - statusRank(a.status));
 
         if (!entries.length) {
             L.push('Aucun diagnostic enregistré pour ce scan.');
@@ -820,8 +820,8 @@
         const raw = byId('ni-diag-raw');
         if (!list || !raw) return;
 
-        const entries = state.diagnostics.slice()
-            .sort((a, b) => statusRank(b.status) - statusRank(a.status));
+        const entries = state.diagnostics
+            .toSorted((a, b) => statusRank(b.status) - statusRank(a.status));
 
         list.innerHTML = entries.length
             ? entries.map(d => {

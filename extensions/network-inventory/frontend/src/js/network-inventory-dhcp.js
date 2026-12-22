@@ -274,7 +274,7 @@
         const all = servers();
 
         if (state.loading) {
-            tree.innerHTML = '';
+            tree.replaceChildren();
         } else if (!state.dhcp) {
             tree.innerHTML = `<div class="ni-empty-state">${esc(T('ni_dhcp_tree_unknown', 'Relancer le scan pour lire les serveurs DHCP.'))}</div>`;
         } else if (!all.length) {
@@ -639,9 +639,9 @@
         if (!server) {
             title.textContent = state.loading ? '…' : T('ni_dhcp_title_none', 'DHCP');
             if (sub) sub.textContent = '';
-            if (summary) summary.innerHTML = '';
-            if (tabs) tabs.innerHTML = '';
-            thead.innerHTML = '';
+            if (summary) summary.replaceChildren();
+            if (tabs) tabs.replaceChildren();
+            thead.replaceChildren();
             thead.className = 'ni-thead';
             tbody.innerHTML = state.loading ? '' : `<div class="ni-empty-state">${esc(state.dhcp
                 ? T('ni_dhcp_tree_empty', 'Aucun serveur DHCP connu. Un serveur Windows peut être déclaré ci-dessous.')
@@ -686,7 +686,7 @@
         const q = state.query.trim().toLowerCase();
         let rows = table.rows.filter(r => !q || table.text(r).some(v => String(v || '').toLowerCase().includes(q)));
         const sortCol = table.cols.find(c => c.key === state.sort.key) || table.cols[0];
-        rows = rows.slice().sort((a, b) => {
+        rows = rows.toSorted((a, b) => {
             const va = sortCol.value(a), vb = sortCol.value(b);
             if (va < vb) return -1 * state.sort.dir;
             if (va > vb) return 1 * state.sort.dir;
@@ -802,7 +802,11 @@
             const res = await fetch(DOC_URL, { credentials: 'same-origin' });
             if (!res.ok) throw new Error(String(res.status));
             const text = (await res.text()).trimStart().replace(/^---\r?\n[\s\S]*?\r?\n---/, '').trim();
-            if (window.marked && window.DOMPurify) {
+            // The browser's own sanitizer where it has one, DOMPurify where it
+            // does not yet.
+            if (window.marked && typeof body.setHTML === 'function') {
+                body.setHTML(window.marked.parse(text));
+            } else if (window.marked && window.DOMPurify) {
                 body.innerHTML = window.DOMPurify.sanitize(window.marked.parse(text));
             } else {
                 const pre = document.createElement('pre');
