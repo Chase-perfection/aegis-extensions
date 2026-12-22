@@ -49,9 +49,9 @@ const workspaceRoot = skip ? null : path.join(process.env.ProgramData, `aegis-it
 // the password lands in this temp store and not in the runner's ProgramData.
 if (!skip) process.env.AEGIS_DATA_ROOT = dataRoot;
 
-function pwsh(args, env) {
+function pwsh(args) {
     return execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
-        { env: Object.assign({}, process.env, env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
 }
 
 function staging() {
@@ -310,9 +310,10 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.deepStrictEqual(fs.readdirSync(path.join(base, 'purge-logs')), []);
     });
 
-    // A build that starts a process through WMI, a scheduled task and a BITS
-    // transfer: none is in its Job. What Windows let it make is a fact of the
-    // log; that nothing is left of it is the test.
+    // A build that starts a process through WMI, outside its Job. Whether it
+    // lives is a fact of the log; that nothing is left of it is the test. A
+    // scheduled task and a BITS transfer were tried too: Windows denies both
+    // to the account.
     await t.test('what a build starts outside its Job is ended before its output is read', async (st) => {
         const count = () => pwsh(['-Command',
             `@(Get-Process -IncludeUserName | Where-Object UserName -eq "$env:COMPUTERNAME\\${account}").Count; `
@@ -322,10 +323,6 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
             '@echo off', 'mkdir dist', '>dist\\index.html echo ok',
             'powershell -NoProfile -Command "(Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{CommandLine=\'ping -n 600 127.0.0.1\'}).ReturnValue"',
             'echo wmi-exit=%errorlevel%',
-            `schtasks /create /tn aegis-it-${suffix} /sc minute /tr "ping -n 600 127.0.0.1" /ru ${account} /np /f`,
-            'echo task-exit=%errorlevel%',
-            'powershell -NoProfile -Command "Start-BitsTransfer -Source http://127.0.0.1:9/x -Destination $env:TEMP\\x -Asynchronous | Out-Null"',
-            'echo bits-exit=%errorlevel%',
             'exit /b 0'
         ].join('\r\n'));
         // Without the check first, so the log says what escapes at all.
@@ -343,19 +340,24 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         await assert.rejects(endAccount('aegis-no-such'), (e) => e.sandboxStart === true && !e.hostFault);
     });
 
-    // The check itself, on a process this test starts as the account with no
-    // Job at all: it must be ended, whatever a build may or may not escape.
-    await t.test('a process of the account in no Job is ended', async () => {
-        const pid = Number(pwsh(['-Command',
-            '$s = ConvertTo-SecureString $env:IT_SECRET -AsPlainText -Force; '
-            + `$c = [pscredential]::new("$env:COMPUTERNAME\\${account}", $s); `
-            + "try { (Start-Process -FilePath ping.exe -ArgumentList '-n 600 127.0.0.1' -Credential $c -WorkingDirectory C:\\Windows -WindowStyle Hidden -PassThru).Id } catch { 0 }"
-        ], { IT_SECRET: machineStore.getBuildAccountSecret(account) }).trim());
-        // The account is denied an interactive logon: Windows then refuses the
-        // start itself, and there is nothing to end.
-        if (!pid) return t.diagnostic('[sandbox-fact] Start-Process as the account: refused');
-        assert.ok(await endAccount(account) >= 1);
-        assert.throws(() => process.kill(pid, 0));
+    // The check itself, on something alive: a scheduled task that runs as the
+    // account, made by the administrator since the account may not make one,
+    // so its process is in no Job of Deploy's.
+    await t.test('a task of the account and the process it started are ended', async (st) => {
+        const name = `aegis-it-${suffix}`;
+        st.after(() => { try { execFileSync('schtasks', ['/delete', '/tn', name, '/f'], { stdio: 'ignore' }); } catch { /* ended by the check */ } });
+        execFileSync('schtasks', ['/create', '/tn', name, '/sc', 'once', '/st', '23:59', '/tr', 'ping -n 600 127.0.0.1',
+            '/ru', account, '/rp', machineStore.getBuildAccountSecret(account), '/f'], { stdio: 'ignore' });
+        execFileSync('schtasks', ['/run', '/tn', name], { stdio: 'ignore' });
+        const alive = () => Number(pwsh(['-Command',
+            `@(Get-Process -IncludeUserName | Where-Object UserName -eq "$env:COMPUTERNAME\\${account}").Count`]).trim());
+        const until = Date.now() + 15000;
+        while (!alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
+        assert.ok(alive() >= 1, 'the task started nothing: this test would prove nothing');
+        const ended = await endAccount(account, { log: (l) => st.diagnostic(l) });
+        assert.ok(ended >= 2, `ended ${ended}, not the task and its process`);
+        assert.strictEqual(alive(), 0);
+        assert.throws(() => execFileSync('schtasks', ['/query', '/tn', name], { stdio: 'ignore' }), 'the task is still there');
     });
 
     // A data folder made before the keep file, pinned at a cold start: the
