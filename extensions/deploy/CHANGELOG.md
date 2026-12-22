@@ -4,6 +4,12 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- Security: cancelling a build no longer kills the pwsh that runs it. pwsh is
+  asked to stop, ends the build's Job and waits until no process of the build
+  account is left before the next step starts. A cancel that arrived while
+  Windows started the process could leave that process suspended, outside any
+  Job. A build account that still runs a process 30 s after its Job was ended
+  is taken out of service.
 - Security: a site's log is `sites\<id>\run-logs\<port>.log`, in a folder only
   SYSTEM and Administrators open. It was `run-home\<port>\server.log`, in the
   profile the site account writes, where a link could send the service's

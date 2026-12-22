@@ -636,10 +636,15 @@ is never lent to a build: a build empties its account's folders once no
 process of that account runs, and a site is a process that does not stop. The
 sandbox health shows that account as an error until the lists are disjoint.
 
-Cancelling aborts the child process through an `AbortSignal`. The Job Object the
-sandbox script creates is set to `KILL_ON_JOB_CLOSE`, so the install or build
-process dies with the launcher rather than being orphaned under the restricted
-account.
+Cancelling, and the launcher's own time bound, end the stdin of the pwsh that
+runs the sandbox script; pwsh is not killed. The script ends the install or
+build command's Job Object and waits until the Job holds no process before it
+exits, so when the launcher settles nothing of the account is still running.
+A Job that still holds a process 30 s after it was ended makes the script exit
+4: the build account is taken out of service like one Windows refused to start,
+and nothing it wrote is read. pwsh is killed only if it has not exited 45 s
+after it was asked to stop; the Job is set to `KILL_ON_JOB_CLOSE` for that
+case.
 
 | Route | Answers |
 |---|---|
