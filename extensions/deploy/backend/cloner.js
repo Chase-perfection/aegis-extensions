@@ -498,7 +498,9 @@ async function cloneToCurrent(args) {
         say.stage('check', 'running', byProcess
             ? 'the start command answering on its port'
             : 'index.html in the served directory');
-        assertNoSymlinks(served);
+        // The boundary is the folder `served` was cut from: the clone for a
+        // `rootDir` (a committed link on the way to it), the copy for a build.
+        assertNoSymlinks(served, { within: served === buildOutput ? buildOutput : staging });
 
         if (byProcess) {
             // No index.html to look for: this project is served by a process,

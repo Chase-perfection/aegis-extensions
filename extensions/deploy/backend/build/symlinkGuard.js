@@ -119,10 +119,14 @@ function assertPlainUnder(p, top, code = 'unsafe_symlink') {
  * access. Static content has no reason to hold one, so it is refused rather
  * than judged by where it points.
  *
+ * `within`, when given, is the folder `dir` must really live in. Without it
+ * only the last component is compared with its parent, and `a/b` reached
+ * through a junction `a` reads as a plain folder.
+ *
  * `beforeDescend(p)` runs just before each folder is checked and read: the
  * seam the tests use to swap a folder for a link at the worst moment.
  */
-function assertNoSymlinks(dir, { beforeDescend } = {}) {
+function assertNoSymlinks(dir, { within = path.dirname(dir), beforeDescend } = {}) {
     const walk = (d, realD) => {
         for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
             const full = path.join(d, entry.name);
@@ -133,7 +137,7 @@ function assertNoSymlinks(dir, { beforeDescend } = {}) {
             walk(full, path.join(realD, entry.name));
         }
     };
-    walk(dir, assertPlainUnder(dir, path.dirname(dir)));
+    walk(dir, assertPlainUnder(dir, within));
 }
 
 /**
