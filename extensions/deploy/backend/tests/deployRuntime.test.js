@@ -554,6 +554,10 @@ function recordedGrants(t, { fail = () => false, onCall = () => { } } = {}) {
     rec.data = path.join(rec.site, 'data');
     fs.mkdirSync(rec.release, { recursive: true });
     fs.mkdirSync(rec.data, { recursive: true });
+    // Pinned, as every data folder made since the keep file: a legacy one
+    // is moved first (pinBeforeStart, tested on its own).
+    fs.writeFileSync(path.join(rec.data, '.aegis-keep'), '');
+    fs.writeFileSync(path.join(rec.site, 'data.pin.json'), JSON.stringify({ ino: String(fs.lstatSync(rec.data, { bigint: true }).ino), attempts: 0 }));
     // The grants proper, told from the traverse entries on the parents.
     rec.grants = () => rec.calls.filter((args) => args.some((a) => /\(OI\)\(CI\)/.test(a)));
     return rec;

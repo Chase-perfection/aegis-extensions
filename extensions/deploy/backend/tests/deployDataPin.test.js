@@ -89,3 +89,130 @@ test('real file system: a pinned data folder cannot become a mount point, in eit
     assert.deepStrictEqual(r.map((x) => x.code), [145, 145]);
     assert.deepStrictEqual(fs.readdirSync(dir), ['.aegis-keep']);
 });
+
+// A data folder made before the keep file is pinned at a cold start: renamed
+// aside, a new pinned one made, and its entries moved across by the site
+// account itself. `move` stands for that account here, by plain renames.
+function legacy(t) {
+    const { tenantPaths } = tenant(t);
+    const dir = projectStore.dataDir(tenantPaths, 'site-a');
+    fs.mkdirSync(path.join(dir, 'uploads'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'app.db'), 'db');
+    fs.writeFileSync(path.join(dir, 'uploads', 'a.png'), 'png');
+    // The account's own keep file, left before the update.
+    fs.writeFileSync(path.join(dir, '.aegis-keep'), 'mine');
+    const project = path.dirname(dir);
+    const legacies = () => fs.readdirSync(project).filter((n) => n.startsWith('data.legacy-'));
+    return { tenantPaths, dir, project, legacies };
+}
+
+function mover({ stuck = [] } = {}) {
+    const calls = [];
+    const move = async ({ account, from, to, dropKeep }) => {
+        calls.push({ account, from: path.basename(from), to: path.basename(to), dropKeep });
+        if (dropKeep) fs.rmSync(path.join(from, '.aegis-keep'), { force: true });
+        for (const name of fs.readdirSync(from)) {
+            if (!dropKeep && name === '.aegis-keep') continue;
+            if (stuck.includes(name)) continue;
+            fs.renameSync(path.join(from, name), path.join(to, name));
+        }
+    };
+    return { move, calls };
+}
+
+const OFF_WIN = { platform: 'linux' };
+
+test('a legacy data folder is moved by the account into a new pinned one, its own keep file dropped', async (t) => {
+    const { tenantPaths, dir, legacies } = legacy(t);
+    const { move, calls } = mover();
+    const granted = [];
+    const out = await projectStore.pinLegacyData({
+        dataDir: dir, account: 'run-a', move, grant: async (d, a) => granted.push([path.basename(d).replace(/-[0-9a-f]{32}$/, ''), a]), deps: OFF_WIN, log: () => { }
+    });
+    assert.strictEqual(out, 'pinned');
+    assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), true);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['.aegis-keep', 'app.db', 'uploads']);
+    assert.strictEqual(fs.readFileSync(path.join(dir, '.aegis-keep'), 'utf8'), '', 'the keep file is the one SYSTEM made');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'uploads', 'a.png'), 'utf8'), 'png');
+    assert.deepStrictEqual(legacies(), [], 'the emptied legacy folder is gone');
+    assert.deepStrictEqual(calls.map((c) => [c.account, c.to, c.dropKeep]), [['run-a', 'data', true]]);
+    assert.deepStrictEqual(granted, [['data', 'run-a'], ['data.legacy', 'run-a']]);
+});
+
+test('a pinned data folder is not moved again', async (t) => {
+    const { tenantPaths } = tenant(t);
+    const dir = projectStore.ensureDataDir(tenantPaths, 'site-a', OFF_WIN);
+    const { move, calls } = mover();
+    assert.strictEqual(await projectStore.pinLegacyData({ dataDir: dir, account: 'run-a', move, deps: OFF_WIN }), 'pinned');
+    assert.deepStrictEqual(calls, []);
+});
+
+test('an entry the account cannot move cancels the pinning twice, then the folder is pinned and the rest kept aside', async (t) => {
+    const { tenantPaths, dir, legacies } = legacy(t);
+    const lines = [];
+    const run = () => projectStore.pinLegacyData({ dataDir: dir, account: 'run-a', move: mover({ stuck: ['app.db'] }).move, deps: OFF_WIN, log: (l) => lines.push(l) });
+
+    for (const n of [1, 2]) {
+        assert.strictEqual(await run(), 'cancelled');
+        assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), false);
+        assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['app.db', 'uploads'], 'everything put back');
+        assert.deepStrictEqual(legacies(), []);
+        assert.strictEqual(projectStore.readPin(tenantPaths, 'site-a').attempts, n);
+    }
+    assert.ok(lines.some((l) => l.includes('app.db')), lines.join('\n'));
+
+    assert.strictEqual(await run(), 'pinned-with-residue');
+    assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), true);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['.aegis-keep', 'uploads']);
+    const [aside] = legacies();
+    assert.deepStrictEqual(fs.readdirSync(path.join(path.dirname(dir), aside)), ['app.db']);
+});
+
+test('a data folder turned into a junction just before the rename is removed as a link, its target left whole, nothing moved', { skip: process.platform !== 'win32' && 'junctions are Windows only' }, async (t) => {
+    const { tenantPaths, dir, root } = Object.assign(legacy(t), {});
+    const victim = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-pin-victim-'));
+    t.after(() => fs.rmSync(victim, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(victim, 'secret.txt'), 'other tenant');
+    const { move, calls } = mover();
+    const out = await projectStore.pinLegacyData({
+        dataDir: dir, account: 'run-a', move, deps: OFF_WIN, log: () => { },
+        beforeRename: async () => {
+            fs.rmSync(dir, { recursive: true });
+            fs.symlinkSync(victim, dir, 'junction');
+        }
+    });
+    assert.strictEqual(out, 'pinned');
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(fs.readdirSync(victim), ['secret.txt']);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['.aegis-keep']);
+    assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), true);
+    void root;
+});
+
+test('during a push the outgoing version holds data: nothing is pinned, the next cold start does it', async () => {
+    const runtime = require('../runtime');
+    let called = false;
+    const out = await runtime.pinBeforeStart({ dataDir: 'C:\\x\\data', account: 'run-a', keepPorts: [3201] }, { pin: async () => { called = true; } });
+    assert.strictEqual(out, 'running');
+    assert.strictEqual(called, false);
+    let seen;
+    await runtime.pinBeforeStart({ dataDir: 'C:\\x\\site\\data', account: 'run-a', keepPorts: [] }, {
+        pin: async (o) => { seen = o; await o.move({ from: 'a', to: 'b' }); },
+        move: async (o) => { seen.moved = o; }
+    });
+    assert.strictEqual(seen.account, 'run-a');
+    assert.strictEqual(seen.moved.logDir, path.join('C:\\x\\site', 'pin-logs'));
+});
+
+test('the account moves entries by a fixed command, both paths through the environment', async () => {
+    const launcher = require('../build/launcher');
+    let seen;
+    await launcher.moveAsAccount({ account: 'run-a', from: 'C:\\s\\data.legacy-x', to: 'C:\\s\\data', dropKeep: true, logDir: 'C:\\s\\pin-logs' },
+        { launch: async (o) => { seen = o; }, makeDir: () => { } });
+    assert.strictEqual(seen.buildCmd, launcher.MOVE_CMD);
+    assert.deepStrictEqual(seen.buildEnv, { AEGIS_MOVE_FROM: 'C:\\s\\data.legacy-x', AEGIS_MOVE_TO: 'C:\\s\\data' });
+    assert.ok(!seen.buildCmd.includes('data.legacy'), 'no path on the command line');
+    for (const bad of ['data', 'C:\\', 'C:\\s\\"x', 'C:\\s\\%x%']) {
+        assert.throws(() => launcher.moveAsAccount({ account: 'run-a', from: bad, to: 'C:\\s\\data', dropKeep: true, logDir: 'C:\\l' }, { launch: async () => { } }), TypeError);
+    }
+});
