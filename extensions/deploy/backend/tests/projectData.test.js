@@ -436,3 +436,21 @@ test('an unknown project is a 404 on all three routes', async () => {
         assert.strictEqual(answer.body.error, 'unknown_project');
     }
 });
+
+/* ------------------------------------------------------------------ */
+/* a data folder the site account turned into a link                   */
+/* ------------------------------------------------------------------ */
+
+test('a data folder that is a link to another folder is neither read nor listed', async () => {
+    const id = 'data-linked';
+    plant(id);
+    const paths = pathsFor('acme');
+    const dir = projectStore.dataDir(paths, id);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-other-tenant-'));
+    fs.writeFileSync(path.join(elsewhere, 'app.db'), Buffer.concat([MAGIC, Buffer.alloc(80)]));
+    if (process.platform === 'win32') require('./helpers/reparse').junction(dir, elsewhere);
+    else fs.symlinkSync(elsewhere, dir, 'dir');
+    assert.throws(() => projectData.resolveFile(paths, id, 'app.db'), (e) => e.code === 'bad_file');
+    assert.deepStrictEqual(projectData.list(paths, id), []);
+});

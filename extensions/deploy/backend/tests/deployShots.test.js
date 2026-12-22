@@ -25,11 +25,11 @@ function tmpTenant() {
     return { root, tenantPaths: { root, deploy: path.join(root, 'deploy') } };
 }
 
-test('the shot lands inside the project data folder', () => {
+test('the shot lands in the project shots folder, never in data, which the site account writes', () => {
     const { tenantPaths } = tmpTenant();
     const p = shots.shotPath(tenantPaths, 'proj1');
     assert.equal(path.basename(p), 'preview.png');
-    assert.equal(path.dirname(p), path.resolve(projectStore.dataDir(tenantPaths, 'proj1')));
+    assert.equal(path.dirname(p), path.join(projectStore.projectDir(tenantPaths, 'proj1'), 'shots'));
 });
 
 test('has() is false with no file, and false for an empty one', () => {
@@ -38,7 +38,8 @@ test('has() is false with no file, and false for an empty one', () => {
 
     // A zero-byte file is what a crashed write leaves behind. Reporting it as a
     // thumbnail would put a broken image on the card, so it reads as absent.
-    const dir = projectStore.ensureDataDir(tenantPaths, 'proj1');
+    const dir = shots.shotsDir(tenantPaths, 'proj1');
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'preview.png'), '');
     assert.equal(shots.has(tenantPaths, 'proj1'), false);
 
@@ -48,7 +49,8 @@ test('has() is false with no file, and false for an empty one', () => {
 
 test('remove() deletes it and is safe to call twice', () => {
     const { tenantPaths } = tmpTenant();
-    const dir = projectStore.ensureDataDir(tenantPaths, 'proj1');
+    const dir = shots.shotsDir(tenantPaths, 'proj1');
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'preview.png'), Buffer.from([0x89]));
     assert.equal(shots.has(tenantPaths, 'proj1'), true);
 

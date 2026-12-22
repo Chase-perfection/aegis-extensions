@@ -8,6 +8,13 @@ const path = require('node:path');
 
 const migrations = require('../migrations');
 
+// A real data folder beside the migrations: run checks it before opening.
+function dataDb(migDir) {
+    const d = path.join(path.dirname(migDir), 'data');
+    fs.mkdirSync(d, { recursive: true });
+    return path.join(d, 'app.db');
+}
+
 function workspace(files) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-mig-'));
     const migDir = path.join(dir, 'migrations');
@@ -80,7 +87,7 @@ test('run applique les fichiers en attente et inscrit chacun', async () => {
     const recorded = [];
 
     const result = await migrations.run({
-        dbFile: 'C:\\faux\\app.db',
+        dbFile: dataDb(migDir),
         dir: migDir,
         sha: 'abc1234',
         writableDb: {
@@ -105,7 +112,7 @@ test('un echec arrete la serie, nomme le fichier, et n inscrit pas le fautif', a
     const recorded = [];
 
     await assert.rejects(() => migrations.run({
-        dbFile: 'C:\\faux\\app.db',
+        dbFile: dataDb(migDir),
         dir: migDir,
         sha: 'abc1234',
         writableDb: {
@@ -131,7 +138,7 @@ test('rien a faire est un succes, pas un saut', async () => {
     const { migDir } = workspace({ '001-un.sql': 'CREATE TABLE t (a TEXT);' });
 
     const result = await migrations.run({
-        dbFile: 'C:\\faux\\app.db',
+        dbFile: dataDb(migDir),
         dir: migDir,
         sha: 'abc',
         writableDb: {
@@ -142,4 +149,37 @@ test('rien a faire est un succes, pas un saut', async () => {
     });
 
     assert.deepStrictEqual(result.applied, []);
+});
+
+// SYSTEM opens the database and the three files SQLite writes beside it, in a
+// folder the site account writes: none may be a link or a folder.
+function dirLink(link, target) {
+    if (process.platform === 'win32') require('./helpers/reparse').junction(link, target);
+    else fs.symlinkSync(target, link, 'dir');
+}
+
+test('une annexe de la base en lien refuse la migration avant toute ouverture', async () => {
+    const { dir, migDir } = workspace({ '001-un.sql': 'create table t (x int);' });
+    const data = path.join(dir, 'data');
+    fs.mkdirSync(data);
+    const elsewhere = path.join(dir, 'other-tenant');
+    fs.mkdirSync(elsewhere);
+    dirLink(path.join(data, 'app.db-wal'), elsewhere);
+    let opened = false;
+    const writableDb = { appliedMigrations: async () => { opened = true; return []; }, apply: async () => { opened = true; } };
+    await assert.rejects(migrations.run({ dbFile: path.join(data, 'app.db'), dir: migDir, sha: 'a', writableDb }),
+        (e) => e.code === 'bad_file' && /app\.db-wal/.test(e.message));
+    assert.strictEqual(opened, false, 'the database was opened');
+});
+
+test('un dossier data en lien refuse la migration', async () => {
+    const { dir, migDir } = workspace({ '001-un.sql': 'create table t (x int);' });
+    const elsewhere = path.join(dir, 'other-tenant');
+    fs.mkdirSync(elsewhere);
+    dirLink(path.join(dir, 'data'), elsewhere);
+    let opened = false;
+    const writableDb = { appliedMigrations: async () => { opened = true; return []; }, apply: async () => { opened = true; } };
+    await assert.rejects(migrations.run({ dbFile: path.join(dir, 'data', 'app.db'), dir: migDir, sha: 'a', writableDb }),
+        (e) => e.code === 'bad_file');
+    assert.strictEqual(opened, false);
 });
