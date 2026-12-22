@@ -21,6 +21,8 @@ const test = require('node:test');
 // The CI runner has Windows Developer Mode on, which the host check refuses;
 // that refusal has its own tests (deployHostChecks.test.js).
 require('../build/hostChecks').setReader(() => '');
+// What still runs as an account is asked to the machine (deployEndAccount.test.js).
+require('../build/endAccount').setRunner(async () => 'left 0 0 0 ended 0');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

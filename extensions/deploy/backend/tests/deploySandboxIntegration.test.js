@@ -49,9 +49,9 @@ const workspaceRoot = skip ? null : path.join(process.env.ProgramData, `aegis-it
 // the password lands in this temp store and not in the runner's ProgramData.
 if (!skip) process.env.AEGIS_DATA_ROOT = dataRoot;
 
-function pwsh(args) {
+function pwsh(args, env) {
     return execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
+        { env: Object.assign({}, process.env, env), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
 }
 
 function staging() {
@@ -70,6 +70,7 @@ function staging() {
 test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
     const { buildInSandbox, scopeWorkspace } = require('../build/builder');
     const { runLauncher } = require('../build/launcher');
+    const { endAccount } = require('../build/endAccount');
     const { createPool } = require('../build/accountPool');
     const machineStore = require('../machineStore');
 
@@ -95,7 +96,7 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
             // Chained, because a quoting mistake in the sandbox's command line
             // turned `a && b` into the name of a program, and wrote no log.
             installCmd: '', buildCmd: 'build.cmd && echo chained-after-build', outputDir: 'dist',
-            timeoutMs: 60000, runLauncher, scopeWorkspace, report
+            timeoutMs: 60000, runLauncher, scopeWorkspace, endAccount, report
         }, over)).catch((e) => {
             // The log is the only witness of where a build stopped.
             e.message += `\nconsole:\n${consoleLog}`;
@@ -307,6 +308,51 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.ok(fs.existsSync(path.join(witness, 'keep.txt')), 'rd went through the junction');
         assert.strictEqual(H.saveDacl(witness, { tree: true }), before);
         assert.deepStrictEqual(fs.readdirSync(path.join(base, 'purge-logs')), []);
+    });
+
+    // A build that starts a process through WMI, a scheduled task and a BITS
+    // transfer: none is in its Job. What Windows let it make is a fact of the
+    // log; that nothing is left of it is the test.
+    await t.test('what a build starts outside its Job is ended before its output is read', async (st) => {
+        const count = () => pwsh(['-Command',
+            `@(Get-Process -IncludeUserName | Where-Object UserName -eq "$env:COMPUTERNAME\\${account}").Count; `
+            + `@(Get-ScheduledTask | Where-Object { $_.Principal.UserId -like '*${account}' }).Count`]).trim().split(/\r?\n/).map(Number);
+        const dir = staging();
+        fs.writeFileSync(path.join(dir, 'build.cmd'), [
+            '@echo off', 'mkdir dist', '>dist\\index.html echo ok',
+            'powershell -NoProfile -Command "(Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{CommandLine=\'ping -n 600 127.0.0.1\'}).ReturnValue"',
+            'echo wmi-exit=%errorlevel%',
+            `schtasks /create /tn aegis-it-${suffix} /sc minute /tr "ping -n 600 127.0.0.1" /ru ${account} /np /f`,
+            'echo task-exit=%errorlevel%',
+            'powershell -NoProfile -Command "Start-BitsTransfer -Source http://127.0.0.1:9/x -Destination $env:TEMP\\x -Asynchronous | Out-Null"',
+            'echo bits-exit=%errorlevel%',
+            'exit /b 0'
+        ].join('\r\n'));
+        // Without the check first, so the log says what escapes at all.
+        await build(createPool([account]), { staging: dir, buildCmd: 'build.cmd', endAccount: undefined });
+        st.diagnostic(`[sandbox-fact] outside the job: ${JSON.stringify(consoleLog.split(/\r?\n/).filter((l) => l.trim()))}`);
+        st.diagnostic(`[sandbox-fact] left after the build (processes, tasks): ${JSON.stringify(count())}`);
+        const ended = await endAccount(account, { log: (l) => st.diagnostic(l) });
+        st.diagnostic(`[sandbox-fact] ended: ${ended}`);
+        assert.deepStrictEqual(count(), [0, 0]);
+        await build(createPool([account]), { staging: dir, buildCmd: 'build.cmd' });
+        assert.deepStrictEqual(count(), [0, 0], 'something of the build outlived it');
+        await assert.rejects(endAccount('aegis-no-such'), (e) => e.sandboxStart === true && !e.hostFault);
+    });
+
+    // The check itself, on a process this test starts as the account with no
+    // Job at all: it must be ended, whatever a build may or may not escape.
+    await t.test('a process of the account in no Job is ended', async () => {
+        const pid = Number(pwsh(['-Command',
+            '$s = ConvertTo-SecureString $env:IT_SECRET -AsPlainText -Force; '
+            + `$c = [pscredential]::new("$env:COMPUTERNAME\\${account}", $s); `
+            + "try { (Start-Process -FilePath ping.exe -ArgumentList '-n 600 127.0.0.1' -Credential $c -WorkingDirectory C:\\Windows -WindowStyle Hidden -PassThru).Id } catch { 0 }"
+        ], { IT_SECRET: machineStore.getBuildAccountSecret(account) }).trim());
+        // The account is denied an interactive logon: Windows then refuses the
+        // start itself, and there is nothing to end.
+        if (!pid) return t.diagnostic('[sandbox-fact] Start-Process as the account: refused');
+        assert.ok(await endAccount(account) >= 1);
+        assert.throws(() => process.kill(pid, 0));
     });
 
     // A data folder made before the keep file, pinned at a cold start: the
