@@ -189,7 +189,7 @@ test('a data folder turned into a junction just before the rename is removed as 
     void root;
 });
 
-test('during a push the outgoing version holds data: nothing is pinned, the next cold start does it', async () => {
+test('during a push the outgoing version holds data: nothing is pinned, the next cold start does it', { skip: process.platform !== 'win32' && 'Windows paths' }, async () => {
     const runtime = require('../runtime');
     let called = false;
     const out = await runtime.pinBeforeStart({ dataDir: 'C:\\x\\data', account: 'run-a', keepPorts: [3201] }, { pin: async () => { called = true; } });
@@ -204,7 +204,7 @@ test('during a push the outgoing version holds data: nothing is pinned, the next
     assert.strictEqual(seen.moved.logDir, path.join('C:\\x\\site', 'pin-logs'));
 });
 
-test('the account moves entries by a fixed command, both paths through the environment', async () => {
+test('the account moves entries by a fixed command, both paths through the environment', { skip: process.platform !== 'win32' && 'Windows paths' }, async () => {
     const launcher = require('../build/launcher');
     let seen;
     await launcher.moveAsAccount({ account: 'run-a', from: 'C:\\s\\data.legacy-x', to: 'C:\\s\\data', dropKeep: true, logDir: 'C:\\s\\pin-logs' },
