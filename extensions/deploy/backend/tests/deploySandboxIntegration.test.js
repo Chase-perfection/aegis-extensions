@@ -14,6 +14,10 @@
  */
 
 const test = require('node:test');
+
+// The CI runner has Windows Developer Mode on, which the host check refuses;
+// that refusal has its own tests (deployHostChecks.test.js).
+require('../build/hostChecks').setReader(() => '');
 const assert = require('node:assert');
 const crypto = require('crypto');
 const fs = require('fs');

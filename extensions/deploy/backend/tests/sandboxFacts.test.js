@@ -74,6 +74,8 @@ test('sandbox facts', { skip, timeout: 600000 }, async (t) => {
     const { runLauncher } = require('../build/launcher');
     // F12: a runner with Developer Mode on would refuse every build and site.
     note(t, 'developer-mode', require('../build/hostChecks').developerModeOn());
+    // Read, then set aside: the refusal has its own tests (deployHostChecks.test.js).
+    require('../build/hostChecks').setReader(() => '');
     pwsh(['-File', SETUP, '-AccountNames', account, '-WorkspaceRoot', workspaceRoot]);
     t.after(() => {
         try {

@@ -47,7 +47,8 @@ test('the account\'s own keep file, or a pin naming another folder, does not cou
     const { tenantPaths } = tenant(t);
     const dir = projectStore.ensureDataDir(tenantPaths, 'site-a', { platform: 'linux' });
     // A data folder put back by hand: the pin names the old one.
-    fs.rmSync(dir, { recursive: true });
+    // Made before the old one goes, so it cannot reuse its file id.
+    fs.renameSync(dir, dir + '.old');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, '.aegis-keep'), 'mine');
     assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), false);
@@ -65,7 +66,9 @@ test('real icacls: the keep file names only SYSTEM, Administrators and the servi
     const GUESTS = 'S-1-5-32-546';
     const sids = (target) => {
         const line = H.daclLines(H.saveDacl(target))[0];
-        return { protected: /^D:P/.test(line.split('(')[0]), sids: H.aces(line).map((a) => a.sid).sort() };
+        // The runner's built-in Administrator (RID 500) is written LA.
+        const sid = (s) => (s === 'LA' && /-500$/.test(me) ? me : s);
+        return { protected: /^D:P/.test(line.split('(')[0]), sids: H.aces(line).map((a) => sid(a.sid)).sort() };
     };
     const expected = [keyAcl.SYSTEM_SID, keyAcl.ADMINISTRATORS_SID, me].filter((s, i, a) => a.indexOf(s) === i).sort();
     assert.deepStrictEqual(sids(keep), { protected: true, sids: expected });
