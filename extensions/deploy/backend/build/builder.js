@@ -429,10 +429,13 @@ async function openLogs(workspaceRoot, account) {
     return { installLog: path.join(dir, `${id}-install.log`), buildLog: path.join(dir, `${id}-build.log`) };
 }
 
-async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd, outputDir, timeoutMs, runLauncher, signal, buildEnv, scopeWorkspace }, say) {
+async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd, outputDir, timeoutMs, runLauncher, signal, buildEnv, scopeWorkspace, endAccount }, say) {
     let stopTail = null;
     let logs = null;
     try {
+        // Before anything of the account is read, emptied or filled: a process
+        // of an earlier build may have left its Job (endAccount.js).
+        if (endAccount) await endAccount(account);
         // The account's three folders, siblings in a parent no account
         // writes: the workspace, its profile for this build (temp files), and
         // its package caches (withCaches). Not subfolders of the workspace: a
@@ -512,6 +515,10 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         }
         stopTail();
         stopTail = null;
+        // And before its output is checked and copied: what left the Job could
+        // change it in between. A build that failed is not read, and the next
+        // use of the account starts with the same check.
+        if (endAccount) await endAccount(account);
 
         // Nothing to declare when the build says where it put things. An empty
         // outputDir used to mean "serve the whole workspace", which for a build

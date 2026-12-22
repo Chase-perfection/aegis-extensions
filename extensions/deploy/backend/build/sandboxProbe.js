@@ -21,15 +21,15 @@ const PROBE_TIMEOUT_MS = 30000;
  * `runLauncher` and `scopeWorkspace` are the builder's own, injected the same
  * way, so tests run this with no Windows account.
  */
-async function probeAll({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs = require('fs') }) {
+async function probeAll({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs = require('fs') }) {
     const results = [];
     for (const account of pool.slots) {
-        results.push(await probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, account }));
+        results.push(await probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs, account }));
     }
     return results;
 }
 
-async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, account }) {
+async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs, account }) {
     // The host may run nothing: no account is borrowed, none is taken out.
     const hostReason = require('./hostChecks').hostFault();
     if (hostReason) return { account, ok: false, error: hostReason };
@@ -49,6 +49,8 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, 
         // Required here and not at load: builder.js is the larger module, and
         // the folders and the logs are what the probe shares with a build.
         const builder = require('./builder');
+        // The probe runs at boot: what outlived the last backend ends here.
+        if (endAccount) await endAccount(account);
         fs.mkdirSync(workspaceRoot, { recursive: true });
         const workspace = builder.plainRoot(path.join(workspaceRoot, account));
         logs = await builder.openLogs(workspaceRoot, account);

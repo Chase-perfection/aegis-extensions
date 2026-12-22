@@ -726,6 +726,9 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
             new Error(`no stored password for runtime account ${account} -- run Create-BuildAccounts.ps1 for it`),
             { code: 'build_account_unconfigured' });
     }
+    // Before anything of the project is touched, its data folder included.
+    await require('./build/endAccount').settleAccounts(account,
+        accounts().filter((a) => machineStore.getBuildAccountSecret(a)));
 
     const childEnv = {
         AEGIS_BUILD_ACCOUNT_SECRET: secret,

@@ -301,6 +301,7 @@ const accountPool = require('./build/accountPool');
 const { buildInSandbox, scopeWorkspace } = require('./build/builder');
 const { runLauncher } = require('./build/launcher');
 const { probeAll } = require('./build/sandboxProbe');
+const { endAccount } = require('./build/endAccount');
 const { assertNoSymlinks } = require('./build/symlinkGuard');
 const siteConfig = require('./siteConfig');
 const accessPolicy = require('./accessPolicy');
@@ -328,7 +329,8 @@ function probeSandbox() {
             pool: accountPool.defaultPool,
             workspaceRoot: buildWorkspaceRoot(),
             runLauncher,
-            scopeWorkspace
+            scopeWorkspace,
+            endAccount
         }).finally(() => { probing = null; });
     }
     return probing;
@@ -342,6 +344,7 @@ async function defaultBuild({ staging, installCmd, buildCmd, outputDir, buildEnv
         timeoutMs: Number(process.env.AEGIS_BUILD_TIMEOUT_MS) || 10 * 60 * 1000,
         runLauncher,
         scopeWorkspace,
+        endAccount,
         report,
         signal
     });
