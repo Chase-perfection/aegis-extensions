@@ -127,6 +127,30 @@ test('a deleted project is forgotten, and an account made again under the same n
     assert.ok(scanned);
 });
 
+test('a listed account Windows does not have stops no other site, an account that cannot be looked up does', async (t) => {
+    const h = host(t, 'alpha/shop');
+    const d = deps(h);
+    const sidOf = (missing) => async (a) => { if (a === 'run-b') throw Object.assign(new Error('no'), { missing }); return SIDS[a]; };
+    await assert.rejects(siteAccounts.claim('run-a', h.dir('alpha/shop'), ACCOUNTS, Object.assign({}, d, { sidOf: sidOf(false) })), (e) => e.code === 'runtime_acl_failed');
+    await siteAccounts.claim('run-a', h.dir('alpha/shop'), ACCOUNTS, Object.assign({}, d, { sidOf: sidOf(true) }));
+    assert.deepStrictEqual(held(h, 'run-a'), ['alpha/shop']);
+    await assert.rejects(siteAccounts.claim('run-b', h.dir('alpha/shop'), ACCOUNTS, Object.assign({}, d, { sidOf: sidOf(true) })), (e) => e.code === 'runtime_acl_failed');
+});
+
+test('an account taken off the list is ended and released all the same, one that is gone is only released', async (t) => {
+    const h = host(t, 'alpha/shop');
+    for (const missing of [false, true]) {
+        const d = deps(h);
+        await siteAccounts.claim('run-b', h.dir('alpha/shop'), ['run-b'], d);
+        d.steps.length = 0;
+        const end = d.end;
+        d.end = async (a) => { await end(a); if (missing) throw Object.assign(new Error('gone'), { missing }); };
+        await siteAccounts.claim('run-a', h.dir('alpha/shop'), ['run-a'], d);
+        assert.deepStrictEqual(d.steps.slice(-2), ['end run-b', 'free run-b alpha/shop']);
+        assert.deepStrictEqual(held(h, 'run-b'), []);
+    }
+});
+
 test('starts that come together are taken one after the other', async (t) => {
     const h = host(t, 'alpha/shop', 'beta/wiki');
     const d = deps(h, { lists: { 'alpha/shop': ['run-b'], 'beta/wiki': ['run-a'] } });
@@ -191,21 +215,30 @@ test('real icacls: a release leaves no entry of the account, at any depth, and g
     icacls(other, '/grant', `*${OLD}:(OI)(CI)(R)`);
     H.junction(path.join(data, 'uploads', 'link'), other);
     H.junction(path.join(site, 'current'), path.join(site, 'releases', 'abc'));
+    // And a folder it closed to everyone but itself, the service included.
+    const locked = path.join(data, 'uploads', 'locked');
+    fs.mkdirSync(path.join(locked, 'in'), { recursive: true });
+    fs.writeFileSync(path.join(locked, 'in', 'l.txt'), 'l');
+    icacls(path.join(locked, 'in', 'l.txt'), '/grant', `*${OLD}:F`);
+    icacls(locked, '/inheritance:r', '/grant', `*${OLD}:(OI)(CI)F`);
+    assert.throws(() => fs.readdirSync(locked), 'the folder is not closed: this test would prove nothing');
     const theirs = lists(other);
-    const keep = H.saveDacl(path.join(data, '.aegis-keep'));
+    // The order of the entries is icacls's own and differs between hosts.
+    const keepList = () => H.saveDacl(path.join(data, '.aegis-keep')).match(/\([^()]*\)|^D:\w*/gm).sort();
+    const keep = keepList();
 
     await siteAccounts.release(site, OLD);
 
     assert.strictEqual(lists(other), theirs, 'the junction was followed');
     const named = /;LS\)/;
     assert.doesNotMatch(H.saveDacl(data), named);
-    for (const f of [path.join(data, 'app.db'), path.join(data, 'uploads'), path.join(data, 'uploads', 'a b.png'), path.join(site, 'releases', 'abc'), path.join(site, 'releases', 'abc', 'server.js')]) {
+    for (const f of [path.join(data, 'app.db'), path.join(data, 'uploads'), path.join(data, 'uploads', 'a b.png'), locked, path.join(locked, 'in'), path.join(locked, 'in', 'l.txt'), path.join(site, 'releases', 'abc'), path.join(site, 'releases', 'abc', 'server.js')]) {
         assert.doesNotMatch(H.saveDacl(f), named, f);
     }
     const out = path.join(h.root, 'far.acl');
     icacls(far, '/save', out);
     assert.doesNotMatch(fs.readFileSync(out, 'utf16le'), named, 'a path over 260 characters kept its entry');
-    assert.strictEqual(H.saveDacl(path.join(data, '.aegis-keep')), keep, 'the keep file is open to the next account');
+    assert.deepStrictEqual(keepList(), keep, 'the keep file is open to the next account');
     assert.ok(projectStore.isPinnedDir(data));
     assert.strictEqual(fs.readFileSync(path.join(data, 'app.db'), 'utf8'), 'db');
     // Closed on itself no more: the next account's right reaches it.

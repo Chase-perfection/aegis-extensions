@@ -448,7 +448,10 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         const data = path.join(site, 'data');
         const logs = path.join(site, 'it-logs');
         st.after(() => H.removeNoFollow(site));
-        fs.mkdirSync(logs, { recursive: true });
+        // Closed like the data root of an install: ProgramData lets every local
+        // user read, and gives whoever creates a file full control of it.
+        require('../build/symlinkGuard').makeSystemDir(site);
+        fs.mkdirSync(logs);
         await projectStore.pinLegacyData({ dataDir: data, account, grant: runtime.grantData, move: async () => { } });
         const as = (buildCmd) => runLauncher({
             workspace: path.join(process.env.SystemRoot, 'System32'), account, installCmd: '', buildCmd, timeoutMs: 60000,
@@ -462,7 +465,12 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         st.diagnostic(`[sandbox-fact] the owner opens its file again with the folder's entry gone: ${back}`);
 
         await runtime.grantData(data, account);
+        // A folder and a file it closed to everyone but itself.
+        assert.ok(await as(`mkdir "%IT_FILE%.d\\in" && echo l>"%IT_FILE%.d\\in\\l.txt" && icacls "%IT_FILE%.d\\in\\l.txt" /inheritance:r /grant "${account}:F" `
+            + `&& icacls "%IT_FILE%.d" /inheritance:r /grant "${account}:(OI)(CI)F"`), 'the account could not close its own folder');
         await siteAccounts.release(site, sid);
+        assert.strictEqual(await as('type "%IT_FILE%.d\\in\\l.txt"'), false, 'it still reads what it had closed');
+        assert.strictEqual(await as(`icacls "%IT_FILE%.d\\in\\l.txt" /grant "${account}:F"`), false, 'it still owns what it had closed');
         assert.strictEqual(await as('type "%IT_FILE%"'), false, 'it still reads the file');
         assert.strictEqual(await as(`icacls "%IT_FILE%" /grant "${account}:F"`), false, 'it still owns the file');
         assert.strictEqual(await as('echo x>"%IT_FILE%.new"'), false, 'it still writes in the folder');

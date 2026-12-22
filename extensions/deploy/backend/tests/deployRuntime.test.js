@@ -319,6 +319,45 @@ test('stop removes the proxy port and key together', async () => {
     }
 });
 
+// The rights of the last project are taken back before this one's are given,
+// and never while a version of it still runs.
+test('a cold start settles whose account it is before it grants anything, a push does not', { skip: process.platform !== 'win32' && 'icacls runs on Windows only' }, async (t) => {
+    const siteAccounts = require('../siteAccounts');
+    const before = siteAccounts.claim;
+    t.after(() => { siteAccounts.claim = before; });
+    const rec = recordedGrants(t);
+    const list = process.env.AEGIS_RUNTIME_ACCOUNTS;
+    process.env.AEGIS_RUNTIME_ACCOUNTS = 'run-a,run-b';
+    t.after(() => { if (list === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS; else process.env.AEGIS_RUNTIME_ACCOUNTS = list; });
+    const claims = [];
+    siteAccounts.claim = async (...args) => { claims.push([...args, rec.calls.length]); };
+    const start = (keepPorts) => rec.runtime.spawnSandboxed({
+        dir: rec.release, account: 'run-a', startCmd: 'node server.js', port: 3203, env: {}, dataDir: rec.data, proxyKey: 'k', keepPorts
+    });
+    await start([]);
+    assert.deepStrictEqual(claims, [['run-a', rec.site, ['run-a', 'run-b'], 0]]);
+    await start([3202]);
+    assert.strictEqual(claims.length, 1, 'taken back under a running version');
+    siteAccounts.claim = async () => { throw Object.assign(new Error('no'), { code: 'runtime_acl_failed' }); };
+    rec.calls.length = 0;
+    rec.spawned = false;
+    await assert.rejects(start([]), (e) => e.code === 'runtime_acl_failed');
+    assert.deepStrictEqual([rec.calls, rec.spawned], [[], false]);
+});
+
+test('a project starts as the account that holds it, not the first free one', async (t) => {
+    const siteAccounts = require('../siteAccounts');
+    const before = siteAccounts.choose;
+    t.after(() => { siteAccounts.choose = before; });
+    const asked = [];
+    siteAccounts.choose = (free, dir) => { asked.push([free, dir]); return 'run-b'; };
+    const list = process.env.AEGIS_RUNTIME_ACCOUNTS;
+    process.env.AEGIS_RUNTIME_ACCOUNTS = 'run-a,run-b';
+    t.after(() => { if (list === undefined) delete process.env.AEGIS_RUNTIME_ACCOUNTS; else process.env.AEGIS_RUNTIME_ACCOUNTS = list; });
+    assert.strictEqual(runtime.accountFor('acme', 'sticky', 'X:\\p'), 'run-b');
+    assert.deepStrictEqual(asked, [[['run-a', 'run-b'], 'X:\\p']]);
+});
+
 test('the proxy key reaches only the child JSON environment and cannot be overridden', async (t) => {
     const originalSpawn = childProcess.spawn;
     const originalExecFile = childProcess.execFile;
