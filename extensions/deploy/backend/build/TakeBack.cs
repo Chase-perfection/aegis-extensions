@@ -62,9 +62,10 @@ public static class TakeBack
         }
     }
 
-    // What `root` holds, `root` itself left as it is. From the top down: a
-    // folder is given back before it is listed. Returns how many entries.
-    public static int Below(string root)
+    // What `root` holds, `root` itself left as it is, and in it the entry named
+    // `except`, if any. From the top down: a folder is given back before it is
+    // listed. Returns how many entries.
+    public static int Below(string root, string except)
     {
         EnablePrivileges();
         var sid = WindowsIdentity.GetCurrent().User;
@@ -73,10 +74,11 @@ public static class TakeBack
         var count = 0;
         var folders = new Stack<string>();
         folders.Push(root.StartsWith(@"\\?\") ? root : @"\\?\" + root);
-        while (folders.Count > 0)
+        for (var top = true; folders.Count > 0; top = false)
         {
             foreach (var entry in new DirectoryInfo(folders.Pop()).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
             {
+                if (top && entry.Name == except) continue;
                 try { Reset(entry.FullName, owner); }
                 catch (Win32Exception e) { throw new IOException(entry.FullName + ": " + e.Message); }
                 count++;

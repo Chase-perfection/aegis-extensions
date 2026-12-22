@@ -134,7 +134,7 @@ function icacls(target, args) {
 }
 
 /**
- * Gives to the service everything `dirs` hold, with no access list of its own
+ * Gives to the service everything `dirs` (`{ path, except }`) hold, with no access list of its own
  * (build/take-back.ps1). Not icacls, which cannot open what an account closed
  * to everyone else, even as SYSTEM.
  */
@@ -153,20 +153,18 @@ function takeBack(dirs) {
 /**
  * Takes from `sid` everything it holds in a project nothing runs in.
  *
- * Only then: for a moment the keep file of `data` is open to whoever holds
- * the folder. The entry of each folder goes first, then what the folder holds
+ * Only then: the walk changes what it lists. The entry of each folder goes first, then what the folder holds
  * is given to the service and inherits its list again. That drops what the
  * account set on its own files, and the entries an earlier release wrote on
- * every file.
+ * every file. The keep file of a pinned `data` is left closed as it is; one
+ * the account made itself goes like the rest.
  */
-async function release(projectDir, sid, { run = icacls, give = takeBack, acl = require('./keyAcl'), store = require('./projectStore') } = {}) {
+async function release(projectDir, sid, { run = icacls, give = takeBack, store = require('./projectStore') } = {}) {
     const dirs = foldersOf(projectDir);
     for (const dir of dirs) await run(dir, ['/remove', `*${sid}`]);
     // A link had its own entry removed, and is not entered.
     const plain = dirs.filter((dir) => guard.isPlainDir(dir));
-    const pinned = plain.filter((dir) => store.isPinnedDir(dir));
-    if (plain.length) await give(plain);
-    for (const dir of pinned) store.protectKeepFile(dir, { acl });
+    if (plain.length) await give(plain.map((dir) => ({ path: dir, except: store.isPinnedDir(dir) ? store.KEEP_FILE : null })));
 }
 
 let queue = Promise.resolve();

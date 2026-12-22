@@ -248,7 +248,7 @@ test('for real: a release leaves no entry of the account, at any depth, and goes
     assert.match(H.saveDacl(path.join(data, 'app.db')), /;NS\)/);
 });
 
-test('a release takes the entry off each folder, gives back what they hold, and closes the keep file last', async (t) => {
+test('a release takes the entry off each folder, gives back what they hold, the pinned keep file excepted', async (t) => {
     const h = host(t, 'alpha/shop');
     const site = h.dir('alpha/shop');
     fs.mkdirSync(path.join(site, 'data.legacy-' + 'a'.repeat(32)));
@@ -257,9 +257,9 @@ test('a release takes the entry off each folder, gives back what they hold, and 
     const at = (d) => path.relative(site, d).split(path.sep).join('/').replace(/a{32}/, 'x');
     await siteAccounts.release(site, 'S-1-5-19', {
         run: async (d, args) => { steps.push(`${args.join(' ')} ${at(d)}`); },
-        give: async (dirs) => { steps.push(`give ${dirs.map(at).join(' ')}`); },
-        store: { isPinnedDir: (d) => path.basename(d) === 'data', protectKeepFile: (d) => { steps.push(`keep ${at(d)}`); } }
+        give: async (dirs) => { steps.push(`give ${dirs.map((d) => at(d.path) + (d.except ? ` but ${d.except}` : '')).join(', ')}`); },
+        store: { isPinnedDir: (d) => path.basename(d) === 'data', KEEP_FILE: '.aegis-keep' }
     });
     const dirs = ['data', 'data.legacy-x', 'run-home/3200', 'releases/abc'];
-    assert.deepStrictEqual(steps, [...dirs.map((d) => `/remove *S-1-5-19 ${d}`), `give ${dirs.join(' ')}`, 'keep data']);
+    assert.deepStrictEqual(steps, [...dirs.map((d) => `/remove *S-1-5-19 ${d}`), `give data but .aegis-keep, ${dirs.slice(1).join(', ')}`]);
 });
