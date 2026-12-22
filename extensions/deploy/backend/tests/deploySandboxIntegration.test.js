@@ -461,14 +461,20 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         const sid = await require('../ancestorAcl').accountSid(account);
         execFileSync('icacls', [data, '/remove', `*${sid}`, '/L', '/Q']);
         assert.strictEqual(await as('type "%IT_FILE%"'), false);
-        const back = await as(`icacls "%IT_FILE%" /grant "${account}:F" && type "%IT_FILE%"`);
-        st.diagnostic(`[sandbox-fact] the owner opens its file again with the folder's entry gone: ${back}`);
 
         await runtime.grantData(data, account);
         // A folder and a file it closed to everyone but itself.
         assert.ok(await as(`mkdir "%IT_FILE%.d\\in" && echo l>"%IT_FILE%.d\\in\\l.txt" && icacls "%IT_FILE%.d\\in\\l.txt" /inheritance:r /grant "${account}:F" `
             + `&& icacls "%IT_FILE%.d" /inheritance:r /grant "${account}:(OI)(CI)F" "*S-1-3-4:(RA)"`), 'the account could not close its own folder');
+        // With the folder's entry gone, what taking it back does not reach.
+        execFileSync('icacls', [data, '/remove', `*${sid}`, '/L', '/Q']);
+        const probe = (name) => as(`powershell -NoProfile -Command "try { [void][IO.File]::ReadAllText($env:IT_FILE + '${name}') } catch { exit 9 }"`);
+        const own = `powershell -NoProfile -Command "try { $p = $env:IT_FILE; $a = [IO.File]::GetAccessControl($p); $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow')); [IO.File]::SetAccessControl($p, $a); [void][IO.File]::ReadAllText($p) } catch { exit 9 }"`;
+        assert.strictEqual(await probe('.d\\in\\l.txt'), true, 'a file it kept for itself: closed already, this test would prove nothing');
+        assert.strictEqual(await as(own), true, 'a file it owns: closed already, this test would prove nothing');
         await siteAccounts.release(site, sid);
+        assert.strictEqual(await probe('.d\\in\\l.txt'), false);
+        assert.strictEqual(await as(own), false);
         assert.strictEqual(await as('type "%IT_FILE%.d\\in\\l.txt"'), false, 'it still reads what it had closed');
         assert.strictEqual(await as(`icacls "%IT_FILE%.d\\in\\l.txt" /grant "${account}:F"`), false, 'it still owns what it had closed');
         assert.strictEqual(await as('type "%IT_FILE%"'), false, 'it still reads the file');
