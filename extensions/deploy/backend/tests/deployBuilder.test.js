@@ -968,3 +968,14 @@ test('an emptied folder set aside is removed, and nothing is set aside when the 
     await scopeWorkspace(dir, 'acct-a', deps);
     assert.deepStrictEqual(fs.readdirSync(dir), ['kept']);
 });
+
+test('a linked parent above the workspaces is a host fault: no account is taken out, no other slot tried', async () => {
+    await assert.rejects(
+        scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', {
+            platform: 'win32',
+            acl: { daclMatches: () => true, exactDacl: () => { } },
+            sidOf: async () => 'S-1-5-21-9-9-9-1010',
+            traverse: async () => { throw Object.assign(new Error('could not let acct-a cross Z:\\x: it is a link'), { code: 'traverse_acl_failed', linked: true }); }
+        }),
+        (e) => e.code === 'sandbox_unavailable' && e.hostFault === true && !e.sandboxStart);
+});

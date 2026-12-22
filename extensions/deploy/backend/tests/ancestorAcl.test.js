@@ -547,3 +547,41 @@ test('a parent below the root that is a link: nothing is written anywhere, and a
     assert.strictEqual(r.icaclsCalls.length, 0);
     assert.ok(lines.some((l) => l.includes(path.join(root, 'tenants', 'alpha'))), lines.join('\n'));
 });
+
+// A mount point in its volume form is not always read as a link by `lstat`:
+// the parent is judged by its real path, like every other folder Deploy walks.
+test('a parent below the root that is a mount point in its volume form: nothing written, and the error says linked', { skip: !WIN && 'mount points are Windows only' }, async (t) => {
+    ancestorAcl._reset();
+    const { root, mk } = realRoot(t);
+    const elsewhere = mk('elsewhere');
+    const tenants = path.join(root, 'tenants');
+    fs.mkdirSync(tenants);
+    const set = require('./helpers/reparse').mountPoints([{ kind: 'volume', link: tenants, target: elsewhere }]);
+    assert.strictEqual(set[0].ok, true, JSON.stringify(set));
+    try {
+        const target = mk('tenants', 'alpha', 'deploy', 'sites', 'shop', 'current');
+        const r = aclRunner();
+        await assert.rejects(
+            ancestorAcl.grantTraverse([target], 'run-a', { run: r.run, root, platform: 'win32', log: () => { } }),
+            (e) => e.code === 'traverse_acl_failed' && e.linked === true);
+        assert.strictEqual(r.icaclsCalls.length, 0);
+    } finally {
+        // The mount point itself, before the tree is removed under it.
+        fs.rmdirSync(tenants);
+    }
+});
+
+// The data root may itself be a junction, the operator's choice: a folder
+// named by its real path (a release behind `current`) still gets its parents.
+test('a data root that is a junction: a target named by its real path gets its parents, the root under neither form', { skip: !WIN && 'junctions are Windows only' }, async (t) => {
+    ancestorAcl._reset();
+    const { root, mk } = realRoot(t);
+    const real = mk('real-root');
+    const rootLink = path.join(root, 'root-link');
+    fs.symlinkSync(real, rootLink, 'junction');
+    const target = mk('real-root', 'tenants', 'alpha', 'deploy', 'sites', 'shop', 'releases', 'abc');
+    const r = aclRunner();
+    await ancestorAcl.grantTraverse([fs.realpathSync.native(target)], 'run-a', { run: r.run, root: rootLink, platform: 'win32', log: () => { } });
+    const dirs = r.icaclsCalls.map((c) => c[0].toLowerCase());
+    assert.ok(dirs.includes(path.join(fs.realpathSync.native(real), 'tenants', 'alpha').toLowerCase()), dirs.join('\n'));
+});
