@@ -333,6 +333,9 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         st.diagnostic(`[sandbox-fact] outside the job: ${JSON.stringify(consoleLog.split(/\r?\n/).filter((l) => l.trim()))}`);
         st.diagnostic(`[sandbox-fact] left after the build (processes, tasks): ${JSON.stringify(count())}`);
         const ended = await endAccount(account, { log: (l) => st.diagnostic(l) });
+        const at = Date.now();
+        assert.strictEqual(await endAccount(account), 0, 'found something again');
+        st.diagnostic(`[sandbox-fact] a check that finds nothing: ${Date.now() - at} ms`);
         st.diagnostic(`[sandbox-fact] ended: ${ended}`);
         assert.deepStrictEqual(count(), [0, 0]);
         await build(createPool([account]), { staging: dir, buildCmd: 'build.cmd' });

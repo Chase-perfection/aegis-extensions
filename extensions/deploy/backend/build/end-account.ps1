@@ -24,7 +24,23 @@ try {
 [Diagnostics.Process]::EnterDebugMode()
 
 function Get-AccountProcess { @(Get-Process -IncludeUserName | Where-Object { $_.UserName -eq $full }) }
-function Get-AccountTask { @(Get-ScheduledTask | Where-Object { $_.Principal.UserId -in @($short, $full, $sid) }) }
+# Through the scheduler's own interface: Get-ScheduledTask took ten times as
+# long, twenty seconds of each build on a slow host. Hidden tasks included. A
+# task whose definition cannot be read cannot run either.
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+function Get-AccountTask {
+    $folders = New-Object System.Collections.Queue
+    $folders.Enqueue($scheduler.GetFolder('\'))
+    while ($folders.Count) {
+        $folder = $folders.Dequeue()
+        foreach ($sub in $folder.GetFolders(0)) { $folders.Enqueue($sub) }
+        foreach ($task in $folder.GetTasks(1)) {
+            $user = try { $task.Definition.Principal.UserId } catch { $null }
+            if ($user -in @($short, $full, $sid)) { [pscustomobject]@{ Folder = $folder; Task = $task } }
+        }
+    }
+}
 # With the service disabled no transfer can run, and listing them would fail.
 $bits = Get-Service -Name BITS -ErrorAction SilentlyContinue
 $hasBits = $bits -and $bits.StartType -ne 'Disabled'
@@ -33,22 +49,27 @@ function Get-AccountTransfer {
     @(Get-BitsTransfer -AllUsers | Where-Object { $_.OwnerAccount -in @($full, $sid) })
 }
 
+# A pass that finds nothing is the answer. Processes are listed first, so none
+# makes a task behind the listing, and again last, for one a task started
+# meanwhile.
 $ended = 0
-$processes = @(); $tasks = @(); $transfers = @()
-for ($round = 0; $round -lt 3; $round++) {
-    # Processes first, so none makes a task behind the listing, and again
-    # last, for one a task started meanwhile.
-    foreach ($p in Get-AccountProcess) { $ended++; Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue }
-    foreach ($t in Get-AccountTask) { $ended++; $t | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue }
-    foreach ($b in Get-AccountTransfer) { $ended++; $b | Remove-BitsTransfer -Confirm:$false -ErrorAction SilentlyContinue }
-    foreach ($p in Get-AccountProcess) {
-        $ended++
+for ($round = 0; $round -lt 4; $round++) {
+    $processes = @(Get-AccountProcess)
+    foreach ($p in $processes) {
         Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue
-        [void]$p.WaitForExit(5000)
+        try { [void]$p.WaitForExit(5000) } catch { }
     }
-    $processes = @(Get-AccountProcess); $tasks = @(Get-AccountTask); $transfers = @(Get-AccountTransfer)
-    if (-not ($processes.Count + $tasks.Count + $transfers.Count)) { break }
-    Start-Sleep -Milliseconds 500
+    $tasks = @(Get-AccountTask)
+    foreach ($t in $tasks) { try { $t.Task.Stop(0); $t.Folder.DeleteTask($t.Task.Name, 0) } catch { } }
+    $transfers = @(Get-AccountTransfer)
+    foreach ($b in $transfers) { $b | Remove-BitsTransfer -Confirm:$false -ErrorAction SilentlyContinue }
+    $late = @(Get-AccountProcess)
+    foreach ($p in $late) { Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue }
+    $processes = @($processes) + @($late)
+    $found = $processes.Count + $tasks.Count + $transfers.Count
+    if (-not $found) { break }
+    # The last pass only counts: what it still finds was not ended.
+    if ($round -lt 3) { $ended += $found; Start-Sleep -Milliseconds 300 }
 }
 [Console]::Out.WriteLine("left $($processes.Count) $($tasks.Count) $($transfers.Count) ended $ended")
 exit 0
