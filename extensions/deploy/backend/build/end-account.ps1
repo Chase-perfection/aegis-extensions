@@ -60,7 +60,10 @@ for ($round = 0; $round -lt 4; $round++) {
         try { [void]$p.WaitForExit(5000) } catch { }
     }
     $tasks = @(Get-AccountTask)
-    foreach ($t in $tasks) { try { $t.Task.Stop(0); $t.Folder.DeleteTask($t.Task.Name, 0) } catch { } }
+    foreach ($t in $tasks) { 
+        try { $t.Task.Stop(0) } catch { }
+        try { $t.Folder.DeleteTask($t.Task.Name, 0) } catch { }
+    }
     $transfers = @(Get-AccountTransfer)
     foreach ($b in $transfers) { $b | Remove-BitsTransfer -Confirm:$false -ErrorAction SilentlyContinue }
     $late = @(Get-AccountProcess)
