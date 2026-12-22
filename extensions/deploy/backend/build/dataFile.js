@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Puts, copies out and deletes one file of a project's data folder.
+ * Lists a folder of a project's data folder, and puts, copies out and deletes
+ * one file in it.
  *
  * The site account writes that folder, so between a check of a path and its
  * use it can turn a subfolder into a junction, and the service would then
@@ -40,7 +41,7 @@ function runHelper(op, work) {
     return new Promise((resolve, reject) => {
         childProcess.execFile(path.join(home, 'powershell.exe'),
             ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT],
-            { env, windowsHide: true, timeout: TIMEOUT_MS, encoding: 'utf8' },
+            { env, windowsHide: true, timeout: TIMEOUT_MS, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
             (err, stdout, stderr) => {
                 if (!err) return resolve(stdout.trim());
                 const refused = /^refused:([a-z_]+)\s*$/m.exec(stdout);
@@ -74,6 +75,15 @@ function existing(root, names) {
 }
 
 function byPath(op) {
+    if (op.verb === 'list') {
+        const dir = plainPath(op.root, [...op.names, '.'], false);
+        return fs.readdirSync(dir, { withFileTypes: true })
+            .filter((e) => e.name !== op.hidden && !e.name.startsWith(op.temporary)).slice(0, op.max).map((e) => {
+                const st = fs.lstatSync(path.join(dir, e.name));
+                const type = st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'folder' : 'file';
+                return `${type} ${st.size} ${Math.round(st.mtimeMs)} ${Buffer.from(e.name).toString('base64')}`;
+            }).join('\n');
+    }
     if (op.verb === 'put') {
         const full = plainPath(op.root, op.names, true);
         const tmp = path.join(path.dirname(full), op.temporary);
@@ -102,6 +112,15 @@ async function run(op, work) {
     return process.platform === 'win32' ? runHelper(op, work) : byPath(op);
 }
 
+/** The first `max` entries of a folder, `{ name, type, bytes, modified }`, without `hidden`. `names` empty: `root`. */
+async function list(root, names, { work, hidden, max }) {
+    const out = await run({ verb: 'list', root, names, hidden, max, temporary: TMP_PREFIX }, work);
+    return out.split('\n').filter(Boolean).map((line) => {
+        const [type, bytes, modified, name] = line.trim().split(' ');
+        return { name: Buffer.from(name, 'base64').toString(), type, bytes: type === 'file' ? Number(bytes) : null, modified: Number(modified) };
+    });
+}
+
 /** Copies `file` to `names` under `root`, folders made on the way. An existing file only with `replace`. */
 async function put(root, names, file, { work, replace = false }) {
     await run({ verb: 'put', root, names, file, replace, temporary: TMP_PREFIX + crypto.randomBytes(8).toString('hex') }, work);
@@ -118,4 +137,4 @@ async function remove(root, names, { work }) {
     return { bytes: Number(bytes), sha256 };
 }
 
-module.exports = { put, take, remove, TMP_PREFIX };
+module.exports = { list, put, take, remove, TMP_PREFIX };

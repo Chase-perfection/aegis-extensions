@@ -45,11 +45,18 @@ function fileFor(tenantPaths, projectId) {
     return path.join(projectStore.projectDir(tenantPaths, projectId), 'site-access-tokens.json');
 }
 
+/** Throws on a file that is there and cannot be read: writing over it would lose every token. */
 function read(tenantPaths, projectId) {
+    let text;
     try {
-        const rows = JSON.parse(fs.readFileSync(fileFor(tenantPaths, projectId), 'utf8'));
-        return Array.isArray(rows) ? rows.filter((row) => row && typeof row === 'object') : [];
-    } catch (_) { return []; }
+        text = fs.readFileSync(fileFor(tenantPaths, projectId), 'utf8');
+    } catch (e) {
+        if (e.code === 'ENOENT') return [];
+        throw e;
+    }
+    const rows = JSON.parse(text);
+    if (!Array.isArray(rows)) throw new Error('not a token list');
+    return rows.filter((row) => row && typeof row === 'object');
 }
 
 function write(tenantPaths, projectId, rows) {
@@ -140,13 +147,15 @@ function revoke(tenantPaths, projectId, id) {
  *
  * `{ matched: false }`: no token of this project has that value (bad, or from
  * another project). `{ matched: true, ok: false, reason }`: a known token that
- * may not pass, `revoked`, `expired` or `path`. `{ matched: true, ok: true,
+ * may not pass, `revoked`, `expired` or `path`; `unreadable` when the file
+ * cannot be read, which says nothing about the value. `{ matched: true, ok: true,
  * name }`: let it through as `name`.
  */
 function authenticate(tenantPaths, projectId, secret, pathname, address) {
     if (typeof secret !== 'string' || !TOKEN_RE.test(secret)) return { matched: false };
     const digest = Buffer.from(verifier(secret), 'hex');
-    const rows = read(tenantPaths, projectId);
+    let rows;
+    try { rows = read(tenantPaths, projectId); } catch (_) { return { matched: true, ok: false, reason: 'unreadable' }; }
     for (const row of rows) {
         if (typeof row.verifier !== 'string' || !/^[0-9a-f]{64}$/.test(row.verifier)) continue;
         if (!crypto.timingSafeEqual(digest, Buffer.from(row.verifier, 'hex'))) continue;
@@ -167,4 +176,10 @@ function authenticate(tenantPaths, projectId, secret, pathname, address) {
     return { matched: false };
 }
 
-module.exports = { create, list, revoke, authenticate, validPrefix, normalizePrefixes, matchesPrefix, TOKEN_RE };
+/** Whether an `Authorization` header carries a value of this shape. */
+function isToken(header) {
+    const m = /^Bearer\s+(\S+)\s*$/i.exec(String(header || ''));
+    return !!m && TOKEN_RE.test(m[1]);
+}
+
+module.exports = { isToken, create, list, revoke, authenticate, validPrefix, normalizePrefixes, matchesPrefix, TOKEN_RE };

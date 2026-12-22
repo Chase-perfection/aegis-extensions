@@ -97,7 +97,7 @@ test('paths stay inside data/: traversal, absolute, drive, stream and hidden nam
     assert.throws(() => projectFiles.segmentsOf(['a', 'b']), { code: 'bad_path' });
 });
 
-test('a link inside data/ is never followed', (t) => {
+test('a link inside data/ is never followed', async (t) => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-outside-'));
     const link = path.join(DATA, 'escape');
     try {
@@ -108,8 +108,8 @@ test('a link inside data/ is never followed', (t) => {
     }
     try {
         assert.throws(() => projectFiles.resolve(TP, 'web', 'escape/x.txt'), { code: 'bad_path' });
-        assert.throws(() => projectFiles.list(TP, 'web', 'escape'), { code: 'bad_path' });
-        assert.strictEqual(projectFiles.list(TP, 'web', '').entries.find((e) => e.name === 'escape').type, 'link');
+        await assert.rejects(projectFiles.list(TP, 'web', 'escape'), { code: 'bad_path' });
+        assert.strictEqual((await projectFiles.list(TP, 'web', '')).entries.find((e) => e.name === 'escape').type, 'link');
     } finally {
         fs.rmSync(link, { recursive: false, force: true });
         fs.rmSync(outside, { recursive: true, force: true });

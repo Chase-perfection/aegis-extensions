@@ -1959,10 +1959,14 @@ The program sends `Authorization: Bearer <token>`. At the gate:
   involved, so a browser cannot send one on someone's behalf. The
   `Authorization` header is removed: the site never holds the value.
 - Refused: `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer`, never
-  a redirect, nothing proxied. An unknown, revoked or expired value counts
+  a redirect, nothing proxied. An unknown value counts
   against the address like a bad password; five in a row lock it for a minute
-  (`429 too_many_attempts`, `Retry-After`). A valid token on a path it was not
-  given is refused without counting.
+  (`429 too_many_attempts`, `Retry-After`). That count is for tokens alone:
+  the sign-in form has its own. A known token that is revoked, expired or on a
+  path it was not given is refused without counting.
+- The prefixes are the whole of what limits a token: the rules of
+  `aegis.access.json` name people and groups, and do not apply to it. Give a
+  prefix that leaves out the paths those rules keep private.
 - A bearer value without the shape of a token belongs to the site's own
   application. With an open session it goes through to it, as before tokens
   existed; without one the answer is the same 401, and does not count.
@@ -2349,17 +2353,19 @@ What keeps a path inside `data/` (`projectFiles.js`):
 - A symlink, a junction or a mount point anywhere on the way is refused, never
   followed. Links are listed as `link` and cannot be opened.
 - The site account writes this folder and may swap a subfolder for a junction
-  after that check. So `build/dataFile.js` writes, reads and deletes by handle:
+  after that check. So `build/dataFile.js` lists, writes, reads and deletes by handle:
   each folder is opened from the handle of its parent, and a link is refused
-  when it is opened. A listing has only the check: a swap at the right moment
-  could show the names and sizes of another folder, never its content.
+  when it is opened.
 - A file with a second name (a hard link) is neither downloaded nor deleted.
 
 An upload over the limit is refused `too_large` (413) from its
 `Content-Length` before a byte is written, and again while streaming if the
 body is longer than declared. It is received in the project's `transfers`
 folder, which the site cannot open, then copied beside its target and renamed
-over it, so a cut upload leaves the old file whole and no partial file behind.
+over it, so a cut upload leaves the old file whole. What the service left when
+it was stopped during that copy is removed at the next listing of the folder.
+One upload has five minutes, the limit Aegis puts on any request: 4 GB needs
+about 115 Mbit/s all along.
 A download is copied there first too. Either needs free space for one more copy
 of the file (`disk_full`, 507). A file the site holds open may refuse a replace
 or a delete (`file_busy`, 409).

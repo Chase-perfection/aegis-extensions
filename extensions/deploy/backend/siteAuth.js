@@ -1764,15 +1764,27 @@ function sendJson(res, status, body, extraHeaders) {
     res.end(JSON.stringify(body));
 }
 
+const tokenRefusals = new Map();
+
+/** One line a minute for the same refusal: an agent with an old token polls all day. */
+function logTokenRefusal(line) {
+    const now = Date.now();
+    if (now - tokenRefusals.get(line) < 60 * 1000) return;
+    if (tokenRefusals.size >= 1000) tokenRefusals.clear();
+    tokenRefusals.set(line, now);
+    console.warn(`[Deploy] ${line}`);
+}
+
 /**
  * A request carrying `Authorization: Bearer`. Returns true when answered here,
  * false when it may go on to the site as the token's name.
  *
  * Refusals are JSON and never a redirect: a program cannot follow a login form.
- * A value no token of this project carries, and a revoked or expired one,
- * count against the address like a bad password, and the same lock applies. A
- * known token on a path it was not given is refused without counting: that is
- * a misconfigured agent, not someone guessing. A value without the shape of a
+ * A value no token of this project carries counts against the address like a
+ * bad password, on a count of its own: a program and the people behind the
+ * same address do not lock each other out. A known token that is revoked,
+ * expired or on a path it was not given is refused without counting: that is
+ * an agent nobody updated, not someone guessing. A value without the shape of a
  * token cannot be a guess at one either: it is what a site's own page sends
  * once its session ended, and counting it would lock out a whole office.
  *
@@ -1782,16 +1794,17 @@ function sendJson(res, status, body, extraHeaders) {
  */
 function tokenGate(req, res, ctx, value, pathOnly) {
     const ip = clientIp(req);
-    const wait = lockRemaining(ctx.slug, ctx.projectId, ip);
+    const counter = `token ${ip}`;
+    const wait = lockRemaining(ctx.slug, ctx.projectId, counter);
     if (wait > 0) {
         sendJson(res, 429, { error: 'too_many_attempts' }, { 'Retry-After': String(wait) });
         return true;
     }
     const result = siteTokens.authenticate(ctx.tenantPaths, ctx.projectId, value, pathOnly, journalIp(ip));
     if (!result.ok) {
-        if (siteTokens.TOKEN_RE.test(value) && result.reason !== 'path') {
-            noteFailure(ctx.slug, ctx.projectId, ip);
-            console.warn(`[Deploy] ${ctx.slug}/${ctx.projectId}: access token refused from ${journalIp(ip)} (${result.matched ? result.reason : 'unknown_token'})`);
+        if (siteTokens.TOKEN_RE.test(value)) {
+            if (!result.matched) noteFailure(ctx.slug, ctx.projectId, counter);
+            logTokenRefusal(`${ctx.slug}/${ctx.projectId}: access token refused from ${journalIp(ip)} (${result.matched ? result.reason : 'unknown_token'})`);
         }
         sendJson(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
         return true;

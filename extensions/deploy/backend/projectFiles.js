@@ -18,10 +18,9 @@
  * - A link of any kind (symlink, junction, mount point) is refused, never
  *   followed. Aegis runs as SYSTEM and the folder is one a deployed
  *   application writes to, so a link planted there could otherwise point
- *   anywhere. The checks here give the early, clear answer; what writes, reads
- *   and deletes is `build/dataFile.js`, which works by handle, so a folder
- *   swapped for a link after the check leads nowhere. A listing has only the
- *   check: the worst a swap gains there is names and sizes.
+ *   anywhere. The checks here give the early, clear answer; what lists,
+ *   writes, reads and deletes is `build/dataFile.js`, which works by handle,
+ *   so a folder swapped for a link after the check leads nowhere.
  * - An upload is streamed to `<project>/transfers`, which the site cannot open,
  *   then copied beside its target and renamed over it, so a cut connection
  *   leaves the old file whole. The size is checked against the tenant limit
@@ -182,22 +181,18 @@ function begin(tenantPaths, projectId) {
 /* ------------------------------------------------------------------ */
 
 /** One folder: `{ path, entries: [{ name, type, bytes, modified }] }`, folders first. */
-function list(tenantPaths, projectId, rel) {
-    const at = resolve(tenantPaths, projectId, rel);
-    if (!at.exists) throw fail('unknown_path', 'no such folder', 404);
-    if (!at.stat.isDirectory()) throw fail('not_a_folder', 'not a folder');
-    const entries = [];
-    for (const e of fs.readdirSync(at.full, { withFileTypes: true })) {
-        if (entries.length >= MAX_LIST) break;
-        if (e.name.startsWith(dataFile.TMP_PREFIX) || e.name === projectStore.KEEP_FILE) continue;
-        let st;
-        try { st = fs.lstatSync(path.join(at.full, e.name)); } catch (_) { continue; }
-        const type = e.isSymbolicLink() || st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'folder' : st.isFile() ? 'file' : 'other';
-        entries.push({ name: e.name, type, bytes: type === 'file' ? st.size : null, modified: st.mtimeMs });
+async function list(tenantPaths, projectId, rel) {
+    const segments = segmentsOf(rel);
+    const root = path.resolve(projectStore.ensureDataDir(tenantPaths, projectId));
+    const op = begin(tenantPaths, projectId);
+    try {
+        const entries = await dataFile.list(root, segments, { work: op.dir, hidden: projectStore.KEEP_FILE, max: MAX_LIST });
+        entries.sort((a, b) => (a.type === 'folder') !== (b.type === 'folder')
+            ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name));
+        return { path: segments.join('/'), entries };
+    } finally {
+        op.end();
     }
-    entries.sort((a, b) => (a.type === 'folder') !== (b.type === 'folder')
-        ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name));
-    return { path: at.segments.join('/'), entries };
 }
 
 /**

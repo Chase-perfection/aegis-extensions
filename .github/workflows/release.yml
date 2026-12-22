@@ -54,6 +54,8 @@ jobs:
   publish:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.step != 'catalogue')
     runs-on: ubuntu-latest
+    # Node 24.24 does not stop a test file that never exits: this does.
+    timeout-minutes: 30
     steps:
       # The tag itself, also when re-run by hand: a dispatch runs on main, and
       # main may have moved past what was tagged.

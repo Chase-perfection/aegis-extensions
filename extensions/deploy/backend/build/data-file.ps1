@@ -10,11 +10,15 @@ trap {
     [Console]::Error.WriteLine($e.Message)
     exit 1
 }
+# By name first: looked up instead, the first command below makes PowerShell read
+# every module on the host, up to 37 seconds measured.
+Import-Module ($PSHOME + '\Modules\Microsoft.PowerShell.Utility')
 $op = ConvertFrom-Json $env:AEGIS_DATA_FILE
-Add-Type -Path (Join-Path $PSScriptRoot 'DataFile.cs')
+Add-Type -Path ($PSScriptRoot + '\DataFile.cs')
 $names = [string[]]@($op.names)
 switch ($op.verb) {
     'put' { [DataFile]::Put($op.file, $op.root, $names, $op.temporary, [bool]$op.replace); [Console]::Out.WriteLine('ok') }
+    'list' { [Console]::Out.Write([DataFile]::List($op.root, $names, $op.temporary, $op.hidden, $op.max)) }
     'take' { [Console]::Out.WriteLine([DataFile]::Take($op.root, $names, $op.file)) }
     'remove' { [Console]::Out.WriteLine([DataFile]::Remove($op.root, $names)) }
     default { throw "unknown verb $($op.verb)" }

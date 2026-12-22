@@ -103,8 +103,9 @@ test('resolveFile refuses an 8.3 short name for a long one', (t) => {
         path.join(site, 'protectedarea', 'page.html'));
 });
 
-test('resolveFile still serves a name in another case', () => {
+test('resolveFile still serves a name in another case', (t) => {
     const { site } = tmpTree();
+    if (!fs.existsSync(path.join(site, 'ASSETS'))) return t.skip('names differ by case on this disk');
     const served = resolveFile(site, ['Assets', 'App.css']);
     assert.ok(served && served.toLowerCase() === path.join(site, 'assets', 'app.css').toLowerCase());
 });

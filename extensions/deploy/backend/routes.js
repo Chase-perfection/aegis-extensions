@@ -27,6 +27,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const { pipeline } = require('stream');
 const path = require('path');
 const machineStore = require('./machineStore');
 const os = require('os');
@@ -3758,7 +3759,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
     router.get('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
         const project = projectOr404(req, res);
         if (!project) return;
-        return res.json({ success: true, tokens: siteTokens.list(req.tenantPaths, project.id) });
+        try {
+            return res.json({ success: true, tokens: siteTokens.list(req.tenantPaths, project.id) });
+        } catch (e) {
+            console.error(`[Deploy] ${req.tenant.slug}/${project.id}: access tokens not read: ${e.message}`);
+            return res.status(500).json({ success: false, error: 'token_read_failed' });
+        }
     });
 
     router.post('/api/deploy/projects/:id/access-tokens', requireOptIn, requireRole('admin'), (req, res) => {
@@ -3828,12 +3834,12 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         } catch (e) { return filesError(res, e, null, req); }
     });
 
-    router.get('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), (req, res) => {
+    router.get('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), async (req, res) => {
         const project = projectOr404(req, res);
         if (!project) return undefined;
         try {
             return res.json(Object.assign({ success: true, running: runtime.isRunning(req.tenant.slug, project.id) },
-                projectFiles.list(req.tenantPaths, project.id, req.query.path)));
+                await projectFiles.list(req.tenantPaths, project.id, req.query.path)));
         } catch (e) { return filesError(res, e, project, req); }
     });
 
@@ -3842,6 +3848,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
         if (!project) return undefined;
         let file;
         try { file = await projectFiles.fileFor(req.tenantPaths, project.id, req.query.path); } catch (e) { return filesError(res, e, project, req); }
+        // Cancelled while the copy was made: `close` has already passed.
+        if (res.destroyed) return file.end();
         res.writeHead(200, {
             'Content-Type': 'application/octet-stream',
             'Content-Length': file.bytes,
@@ -3850,9 +3858,8 @@ function register(router, { requireRole, pathsFor, tenantsRoot, readOnlyDb, writ
             'Cache-Control': 'no-store'
         });
         // The copy goes once its stream is closed, whether it was sent or cut.
-        const body = fs.createReadStream(file.full).on('error', () => res.destroy()).on('close', file.end);
-        res.on('close', () => body.destroy());
-        return body.pipe(res);
+        const body = fs.createReadStream(file.full).on('close', file.end);
+        return pipeline(body, res, () => { });
     });
 
     router.put('/api/deploy/projects/:id/files', requireOptIn, requireRole('admin'), async (req, res) => {

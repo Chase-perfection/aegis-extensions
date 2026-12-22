@@ -52,6 +52,7 @@ const zlib = require('zlib');
 
 const projectStore = require('./projectStore');
 const siteAuth = require('./siteAuth');
+const siteTokens = require('./siteTokens');
 const authMethods = require('./authMethods');
 const siteConfig = require('./siteConfig');
 const siteNotices = require('./siteNotices');
@@ -323,12 +324,10 @@ function proxyTo(req, res, target, ctx) {
     }
     // A program let in by its access token (siteAuth.tokenGate): its name, and
     // no person, whatever cookie came along.
-    // The token itself stops here: an application that logs its request headers
-    // would otherwise write it down.
-    if (req.aegisClient) {
-        headers['X-Aegis-Client'] = encodeIdentity(req.aegisClient);
-        delete headers.authorization;
-    }
+    if (req.aegisClient) headers['X-Aegis-Client'] = encodeIdentity(req.aegisClient);
+    // The token itself stops here, on an open site too: an application that
+    // logs its request headers would otherwise write it down.
+    if (siteTokens.isToken(headers.authorization)) delete headers.authorization;
     let identity = null;
     try {
         identity = siteAuth.identityFor(req, ctx);

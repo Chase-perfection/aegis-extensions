@@ -138,6 +138,18 @@ test('an upload is served to a program at once, and after a deployment and a rol
     const down = await api('GET', 'files/download?path=agent/print-agent.exe');
     assert.deepStrictEqual([down.status, down.sha256], [200, sha256]);
 
+    // Cancelled while the copy is made: nothing stays behind.
+    const projectDir = projectStore.projectDir(TP, 'web');
+    const cut = http.get({ host: '127.0.0.1', port: desk.address().port, path: '/api/deploy/projects/web/files/download?path=agent/print-agent.exe' });
+    cut.on('error', () => { });
+    while (!fs.readdirSync(path.join(projectDir, 'transfers')).length) await new Promise((d) => setTimeout(d, 10));
+    cut.destroy();
+    const empty = async () => {
+        for (let i = 0; i < 300 && fs.readdirSync(path.join(projectDir, 'transfers')).length; i++) await new Promise((d) => setTimeout(d, 100));
+        assert.deepStrictEqual(fs.readdirSync(path.join(projectDir, 'transfers')), []);
+    };
+    await empty();
+
     const before = seen.length;
     const other = await program('/admin', secret);
     assert.deepStrictEqual([other.status, other.headers.location], [401, undefined]);
@@ -146,7 +158,6 @@ test('an upload is served to a program at once, and after a deployment and a rol
     assert.strictEqual(seen.length, before, 'nothing refused reached the application');
 
     // A deployment then a promotion back, as cloner.js does both.
-    const projectDir = projectStore.projectDir(TP, 'web');
     const currentDir = projectStore.currentDir(TP, 'web');
     for (const [sha, currentSha] of [['aaaaaaa', null], ['bbbbbbb', 'aaaaaaa']]) {
         const built = path.join(projectDir, `built-${sha}`);
@@ -163,7 +174,5 @@ test('an upload is served to a program at once, and after a deployment and a rol
     assert.strictEqual((await api('DELETE', `access-tokens/${id}`)).status === 404, false);
     assert.strictEqual((await program('/agent/print-agent.exe', secret)).status, 401, 'revoked at the next request');
     assert.ok(!logged.join('\n').includes(secret.slice(4)), 'the token value reached the log');
-    const transfers = path.join(projectDir, 'transfers');
-    for (let i = 0; i < 50 && fs.readdirSync(transfers).length; i++) await new Promise((d) => setTimeout(d, 100));
-    assert.deepStrictEqual(fs.readdirSync(transfers), []);
+    await empty();
 });

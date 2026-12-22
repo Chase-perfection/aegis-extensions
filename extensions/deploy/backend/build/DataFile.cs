@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-// Puts, reads and deletes one file inside a project's data folder, by handle.
+// Lists a folder, and puts, reads and deletes one file, inside a project's data folder, by handle.
 //
 // The site account writes that folder while the service works in it, so a
 // path checked and then used can lead elsewhere the second time: the account
@@ -38,6 +38,8 @@ public static class DataFile
     static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle h, out FILE_INFO info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int infoClass, IntPtr buffer, uint size);
     [DllImport("ntdll.dll")]
     static extern int NtCreateFile(out SafeFileHandle h, uint access, ref OBJECT_ATTRIBUTES oa, out IO_STATUS_BLOCK io, IntPtr size, uint attributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
     [DllImport("ntdll.dll")]
@@ -123,7 +125,13 @@ public static class DataFile
         if (status != 0) throw Status(status);
     }
 
-    static void Delete(SafeFileHandle h) { Set(h, new byte[] { 1 }, 13); }
+    static void Delete(SafeFileHandle h)
+    {
+        // Read-only too: the site may set that on its own files. Windows
+        // before 1809 does not know this form.
+        try { Set(h, BitConverter.GetBytes(0x1 | 0x10), 64); }
+        catch (Refused) { Set(h, new byte[] { 1 }, 13); }
+    }
 
     // A name alone, no folder: renamed where it is, whatever its path became.
     static void Rename(SafeFileHandle h, string name, bool replace)
@@ -162,6 +170,53 @@ public static class DataFile
                 throw;
             }
         }
+    }
+
+    // Up to `max` entries of the folder `names` leads to, one line each:
+    // type, bytes, date in ms since 1970, name in base64 (UTF-8). A name
+    // starting with `temporary` is what a cut Put left: deleted, unless a Put
+    // still holds it, and not listed.
+    public static string List(string root, string[] names, string temporary, string hidden, int max)
+    {
+        const int size = 1 << 16;
+        var lines = new StringBuilder();
+        var full = new string[names.Length + 1];
+        names.CopyTo(full, 0);
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            using (var folder = Folder(root, full, false))
+            {
+                var count = 0;
+                while (count < max && GetFileInformationByHandleEx(folder, 14, buffer, size))
+                {
+                    for (var at = buffer; ; )
+                    {
+                        var name = Marshal.PtrToStringUni(IntPtr.Add(at, 68), Marshal.ReadInt32(at, 60) / 2);
+                        var attributes = (uint)Marshal.ReadInt32(at, 56);
+                        if (name.StartsWith(temporary, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { using (var h = Child(folder, name, DELETE | 0x80, 0, OPEN, NOT_DIRECTORY)) Delete(h); } catch (Refused) { }
+                        }
+                        else if (name != "." && name != ".." && name != hidden && count < max)
+                        {
+                            var type = (attributes & ATTR_REPARSE) != 0 ? "link" : (attributes & ATTR_DIRECTORY) != 0 ? "folder" : "file";
+                            lines.Append(type).Append(' ').Append(Marshal.ReadInt64(at, 40)).Append(' ')
+                                .Append(Marshal.ReadInt64(at, 24) / 10000 - 11644473600000).Append(' ')
+                                .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(name))).Append('\n');
+                            count++;
+                        }
+                        var next = Marshal.ReadInt32(at, 0);
+                        if (next == 0) break;
+                        at = IntPtr.Add(at, next);
+                    }
+                }
+                var error = Marshal.GetLastWin32Error();
+                if (count < max && error != 18) throw new Win32Exception(error); // 18: no more files
+            }
+            return lines.ToString();
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     static SafeFileHandle Existing(string root, string[] names, uint access, uint share)

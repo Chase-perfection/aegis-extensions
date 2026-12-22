@@ -167,6 +167,39 @@ test('repeated bad tokens lock the address; a wrong path with a good token does 
     siteAuth.dropFailures('tok-f', 'site');
 });
 
+test('an agent with a revoked token, and people mistyping passwords, lock nobody else out', () => {
+    const tp = seed('tok-m', 'site');
+    const ctx = ctxFor('tok-m', tp, 'site');
+    const old = newToken(tp, 'site', { name: 'old-agent' });
+    const good = newToken(tp, 'site', { name: 'good-agent' });
+    siteTokens.revoke(tp, 'site', old.id);
+    const before = logged.length;
+    for (let i = 0; i < 12; i++) {
+        const res = fakeRes();
+        siteAuth.gate(fakeReq('GET', '/api/agent/x', { headers: bearer(old.secret), ip: '10.0.0.11' }), res, ctx);
+        assert.strictEqual(res.statusCode, 401);
+    }
+    assert.strictEqual(logged.slice(before).filter((l) => l.includes('revoked')).length, 1, 'one line, not one a poll');
+    assert.strictEqual(siteAuth._lockRemaining('tok-m', 'site', '10.0.0.11'), 0, 'the sign-in form stays open');
+
+    for (let i = 0; i < 5; i++) siteAuth._noteFailure('tok-m', 'site', '10.0.0.11');
+    assert.ok(siteAuth._lockRemaining('tok-m', 'site', '10.0.0.11') > 0);
+    assert.strictEqual(siteAuth.gate(fakeReq('GET', '/api/agent/x', { headers: bearer(good.secret), ip: '10.0.0.11' }), fakeRes(), ctx), false);
+});
+
+test('a token file that cannot be read is never written over', () => {
+    const tp = seed('tok-n', 'site');
+    const made = newToken(tp, 'site');
+    const file = path.join(projectStore.projectDir(tp, 'site'), 'site-access-tokens.json');
+    const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, text.slice(0, -5));
+    assert.throws(() => siteTokens.create(tp, 'site', { name: 'other', prefixes: ['/x'] }, 'a'));
+    const res = fakeRes();
+    siteAuth.gate(fakeReq('GET', '/api/agent/x', { headers: bearer(made.secret) }), res, ctxFor('tok-n', tp, 'site'));
+    assert.strictEqual(res.statusCode, 401);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), text.slice(0, -5));
+});
+
 test('a token of one project does not open another', () => {
     const tp = seed('tok-g', 'one');
     projectStore.saveProject(tp, { id: 'two', port: 3082, name: 'two', auth: { enabled: true, allowedGroups: [] } });
@@ -266,6 +299,12 @@ test('the proxy sets X-Aegis-Client from the token and drops a forged one', asyn
     const browser = fakeReq('GET', '/', { headers: { 'x-aegis-client': 'forged' } });
     await proxied(browser, app.port, ctx);
     assert.strictEqual(app.seen()['x-aegis-client'], undefined, 'a client cannot claim to be a program');
+
+    // A site whose protection was turned off, and an agent still sending its token.
+    await proxied(fakeReq('GET', '/', { headers: bearer(made.secret) }), app.port, ctx);
+    assert.strictEqual(app.seen().authorization, undefined);
+    await proxied(fakeReq('GET', '/', { headers: { authorization: 'Bearer own-app-value' } }), app.port, ctx);
+    assert.strictEqual(app.seen().authorization, 'Bearer own-app-value');
 });
 
 test('no token value is written to a log line, an error or the token file', () => {

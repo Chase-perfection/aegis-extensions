@@ -45,6 +45,7 @@ async function allRefused(at, names) {
     await assert.rejects(dataFile.put(at.root, [...names, 'secret.txt'], at.body, { work: at.work, replace: true }), { code: 'bad_path' });
     await assert.rejects(dataFile.take(at.root, [...names, 'secret.txt'], path.join(at.work, 'out'), work), { code: 'bad_path' });
     await assert.rejects(dataFile.remove(at.root, [...names, 'secret.txt'], work), { code: 'bad_path' });
+    await assert.rejects(dataFile.list(at.root, names, { work: at.work, max: 10 }), { code: 'bad_path' });
     assert.ok(!fs.existsSync(path.join(at.work, 'out')));
     outsideIsUntouched(at);
 }
@@ -120,4 +121,34 @@ test('a file put there takes the rights of its folder, not those of where it wai
     await dataFile.put(at.root, ['sub', 'app.exe'], at.body, { work: at.work });
     const entries = reparse.daclLines(reparse.saveDacl(path.join(at.root, 'sub', 'app.exe'))).flatMap(reparse.aces);
     assert.ok(entries.some((e) => e.sid === GUESTS && e.flags.includes('ID')), JSON.stringify(entries));
+});
+
+test('a listing names what is there, stops at its limit, and clears what a cut upload left', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const at = place();
+    fs.mkdirSync(path.join(at.root, 'dossier'));
+    fs.writeFileSync(path.join(at.root, 'été 1.txt'), 'four');
+    fs.writeFileSync(path.join(at.root, '.keep'), '');
+    fs.writeFileSync(path.join(at.root, `${dataFile.TMP_PREFIX}0011`), 'partial');
+    reparse.junction(path.join(at.root, 'lien'), at.outside);
+    const entries = await dataFile.list(at.root, [], { work: at.work, hidden: '.keep', max: 10 });
+    assert.deepStrictEqual(entries.map((e) => [e.name, e.type, e.bytes]).sort(),
+        [['dossier', 'folder', null], ['lien', 'link', null], ['été 1.txt', 'file', 4]].sort());
+    assert.ok(Math.abs(entries.find((e) => e.type === 'file').modified - Date.now()) < 120000);
+    assert.ok(!fs.existsSync(path.join(at.root, `${dataFile.TMP_PREFIX}0011`)));
+    outsideIsUntouched(at);
+
+    // More than one buffer of entries.
+    for (let i = 0; i < 1200; i++) fs.writeFileSync(path.join(at.root, 'dossier', `a-rather-long-file-name-${i}.txt`), '');
+    assert.strictEqual((await dataFile.list(at.root, ['dossier'], { work: at.work, max: 5000 })).length, 1200);
+    assert.strictEqual((await dataFile.list(at.root, ['dossier'], { work: at.work, max: 1000 })).length, 1000);
+});
+
+test('a file the site made read-only is deleted like another', async (t) => {
+    if (process.platform !== 'win32') return requireRealFs(t, 'Windows only');
+    const at = place();
+    fs.writeFileSync(path.join(at.root, 'fixed.txt'), 'x');
+    fs.chmodSync(path.join(at.root, 'fixed.txt'), 0o444);
+    assert.strictEqual((await dataFile.remove(at.root, ['fixed.txt'], { work: at.work })).bytes, 1);
+    assert.deepStrictEqual(fs.readdirSync(at.root), []);
 });
