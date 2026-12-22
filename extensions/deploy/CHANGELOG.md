@@ -4,6 +4,10 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+- Security: when a build account's folder does not hold its exact access list
+  (the first build after an update), the list is set on a new, empty folder.
+  The old one is renamed `deploy-build\.residue-<hex>` and removed if empty;
+  anything another account wrote there is left for an administrator.
 - Security: cancelling a build no longer kills the pwsh that runs it. pwsh is
   asked to stop, ends the build's Job and waits until no process of the build
   account is left before the next step starts. A cancel that arrived while

@@ -242,8 +242,29 @@ const OWNER_RIGHTS_SID = 'S-1-3-4';
  * `deps` is for the tests: the ACL functions, the SID lookup, the traverse,
  * the platform, and principals added to the list (the user running a test).
  */
+/**
+ * Puts a new, empty `dir` in place of the old one, which is renamed
+ * `.residue-<hex>` beside it and removed only if empty. Until its list was
+ * exact, another account could write the old one, even after it was emptied:
+ * a link left there would carry the new list's inheritance anywhere. The new
+ * one is made by the backend in a parent no account writes, so nothing is in
+ * it when the list is set. The old one is never walked: what it still holds
+ * is left for an administrator, like a site's residue.
+ */
+function replaceWithNew(dir) {
+    const aside = path.join(path.dirname(dir), `.residue-${crypto.randomBytes(16).toString('hex')}`);
+    fs.renameSync(dir, aside);
+    fs.mkdirSync(dir);
+    try {
+        fs.rmdirSync(aside);
+    } catch (e) {
+        if (e.code !== 'ENOTEMPTY' && e.code !== 'EEXIST') throw e;
+    }
+}
+
 async function scopeWorkspace(dir, account, {
     beforeReplace,
+    replace = replaceWithNew,
     acl = keyAcl,
     sidOf = ancestorAcl.accountSid,
     traverse = ancestorAcl.grantTraverse,
@@ -261,6 +282,7 @@ async function scopeWorkspace(dir, account, {
         ];
         if (!acl.daclMatches(dir, entries)) {
             if (beforeReplace) await beforeReplace();
+            replace(dir);
             acl.exactDacl(dir, entries);
         }
         await traverse([dir], account);

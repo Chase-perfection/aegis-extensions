@@ -740,7 +740,10 @@ test('scopeWorkspace gives the account modify and OWNER RIGHTS, by SID, only whe
         daclMatches(dir, entries) { calls.push(['matches', dir, entries]); return this.exact; },
         exactDacl(dir, entries) { calls.push(['exact', dir, entries]); }
     };
-    const deps = { platform: 'win32', acl, sidOf: async (a) => (a === 'acct-a' ? 'S-1-5-21-9-9-9-1010' : null), traverse: async (t, a) => calls.push(['traverse', t, a]) };
+    const deps = {
+        platform: 'win32', acl, sidOf: async (a) => (a === 'acct-a' ? 'S-1-5-21-9-9-9-1010' : null),
+        traverse: async (t, a) => calls.push(['traverse', t, a]), replace: (d) => calls.push(['replace', d])
+    };
     const order = [];
     await scopeWorkspace('Z:\\aegis-test\\deploy-build\\acct-a', 'acct-a', Object.assign({ beforeReplace: async () => order.push('emptied') }, deps));
     const entries = [
@@ -749,6 +752,7 @@ test('scopeWorkspace gives the account modify and OWNER RIGHTS, by SID, only whe
     ];
     assert.deepStrictEqual(calls, [
         ['matches', 'Z:\\aegis-test\\deploy-build\\acct-a', entries],
+        ['replace', 'Z:\\aegis-test\\deploy-build\\acct-a'],
         ['exact', 'Z:\\aegis-test\\deploy-build\\acct-a', entries],
         ['traverse', ['Z:\\aegis-test\\deploy-build\\acct-a'], 'acct-a']
     ]);
@@ -925,4 +929,42 @@ test('a workspace turned into a junction while its list was set gets nothing wri
     }).catch((e) => e);
     assert.deepStrictEqual(fs.readdirSync(target), [], 'the copy went through the junction');
     assert.ok(out instanceof Error && out.code === 'sandbox_unavailable', String(out && out.message));
+});
+
+// Until its list is exact, another account may still write the folder, after
+// the account emptied it: the list goes on a new folder, which the backend
+// made in a parent no account writes, and the old one is set aside unwalked.
+test('a folder whose list is not exact gets its list as a new folder, the old one set aside unread', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-scope-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const dir = path.join(root, 'acct-a');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'planted'), 'written by another account after the emptying');
+    const seen = [];
+    const acl = {
+        daclMatches: () => false,
+        exactDacl: (d) => seen.push(fs.readdirSync(d))
+    };
+    await scopeWorkspace(dir, 'acct-a', { platform: 'win32', acl, sidOf: async () => 'S-1-5-21-9-9-9-1010', traverse: async () => { } });
+    assert.deepStrictEqual(seen, [[]], 'the list was set on a folder that held something');
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+    const aside = fs.readdirSync(root).filter((n) => n !== 'acct-a');
+    assert.strictEqual(aside.length, 1);
+    assert.match(aside[0], /^\.residue-[0-9a-f]{32}$/);
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, aside[0])), ['planted']);
+});
+
+test('an emptied folder set aside is removed, and nothing is set aside when the list is exact', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-scope-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const dir = path.join(root, 'acct-a');
+    fs.mkdirSync(dir);
+    const acl = { exact: false, daclMatches() { return this.exact; }, exactDacl() { } };
+    const deps = { platform: 'win32', acl, sidOf: async () => 'S-1-5-21-9-9-9-1010', traverse: async () => { } };
+    await scopeWorkspace(dir, 'acct-a', deps);
+    assert.deepStrictEqual(fs.readdirSync(root), ['acct-a']);
+    acl.exact = true;
+    fs.writeFileSync(path.join(dir, 'kept'), 'a cache the account keeps');
+    await scopeWorkspace(dir, 'acct-a', deps);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['kept']);
 });
