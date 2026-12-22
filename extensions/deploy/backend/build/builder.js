@@ -287,6 +287,12 @@ async function scopeWorkspace(dir, account, {
         }
         await traverse([dir], account);
     } catch (e) {
+        // A linked parent is the host's fault: no account is taken out, and
+        // no other slot is tried.
+        if (e.linked) {
+            throw Object.assign(new Error(`${e.message}: a folder above the build workspaces is a link. Fix the data folder of this server.`),
+                { code: 'sandbox_unavailable', hostFault: true });
+        }
         throw Object.assign(
             new Error(`could not give build account ${account} its workspace ${dir}: `
                 + `${String(e.stderr || e.message).trim()}. Run the Deploy host setup again.`),

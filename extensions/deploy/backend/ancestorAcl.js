@@ -176,9 +176,16 @@ function grantOne(dir, sid, run) {
 async function grantTraverse(targets, account, { run = defaultRun, root, platform = process.platform, log = console.warn } = {}) {
     if (platform !== 'win32') return;
     const top = root || dataRoot();
+    // The root may itself be a junction (the operator's choice): a target
+    // named by its real path, as a release behind `current` is, has its
+    // parents under the real root.
+    let realTop = null;
+    try { realTop = fs.realpathSync.native(top); } catch { /* the lexical form is all there is */ }
+    const isTop = (dir) => [top, realTop].some((r) => r && dir.toLowerCase() === path.resolve(r).toLowerCase());
     const seen = new Map();
     for (const target of targets) {
-        const parents = ancestorsWithin(target, top);
+        let parents = ancestorsWithin(target, top);
+        if (!parents.length && realTop) parents = ancestorsWithin(target, realTop);
         if (!parents.length && !reported.has(target)) {
             reported.add(target);
             log(`[Deploy] ${target} is not under the data root ${top}: no traverse entry set on its parents`);
@@ -192,13 +199,13 @@ async function grantTraverse(targets, account, { run = defaultRun, root, platfor
     // the root that is a junction or a link would carry the entry to wherever
     // it points, so nothing is written. The root itself is the operator's
     // choice and may be one.
+    // By real path, not `lstat`, which does not read every mount point as a
+    // link. A parent that is one is a fault of the host, not of an account.
     for (const dir of parents) {
-        if (dir.toLowerCase() === path.resolve(top).toLowerCase()) continue;
-        let link = false;
-        try { link = fs.lstatSync(dir).isSymbolicLink(); } catch { /* icacls reports it */ }
-        if (link) {
+        if (isTop(dir)) continue;
+        if (!require('./build/symlinkGuard').isPlainDir(dir)) {
             log(`[Deploy] ${dir} is a link: no traverse entry set for ${account}`);
-            throw fail(`could not let ${account} cross ${dir}: it is a link`);
+            throw Object.assign(fail(`could not let ${account} cross ${dir}: it is a link`), { linked: true });
         }
     }
     const sid = await accountSid(account, { run });
