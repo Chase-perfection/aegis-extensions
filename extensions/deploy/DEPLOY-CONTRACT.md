@@ -1682,6 +1682,12 @@ what is inside, and a junction inside is never followed. None of
 them is for an operator to set by hand, and a folder replaced by a publish gets
 its grant back on the next start.
 
+Processes. Before the first site starts after the service does, Aegis ends
+every process, scheduled task and BITS transfer of the site accounts; before
+and after each build, those of the build account. These accounts are Aegis's
+own: nothing else on the host may run as them. A build cannot leave anything
+running behind it.
+
 Links. A folder above these, under the data root, that is a junction, a mount
 point or a symbolic link stops the start and the build: the host is at fault,
 not the project. The data root itself may be a junction. A host with Windows

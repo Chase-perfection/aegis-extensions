@@ -22,6 +22,14 @@ Breaking changes:
 
 Other changes:
 
+- Security: every process, scheduled task and BITS transfer of a build account
+  is ended before a build, and again before its output is read. A process
+  started through WMI is outside the build's Job and could outlive it. The
+  same is done once for every site account, before the first site starts after
+  the service does. An account something is still left of builds or serves
+  nothing, and a host where this cannot be checked runs no build.
+- Deleting a project removes its `.aegis-keep` file and its `data.legacy-*`
+  folders.
 - Security: a folder above a site's or a build's folders, under the data
   root, is checked by its real path before the account gets its traverse
   entry, so a mount point is refused like a junction. Such a refusal is a
