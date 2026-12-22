@@ -127,12 +127,14 @@ function accountSid(name, { run = defaultRun } = {}) {
         try {
             out = await run(system32('WindowsPowerShell\\v1.0\\powershell.exe'), [
                 '-NoProfile', '-NonInteractive', '-Command',
-                '(Get-LocalUser -Name $env:AEGIS_SID_NAME -ErrorAction Stop).SID.Value'
+                'try { (Get-LocalUser -Name $env:AEGIS_SID_NAME -ErrorAction Stop).SID.Value } '
+                + 'catch { if ($_.FullyQualifiedErrorId -like "UserNotFound*") { "missing" } else { throw } }'
             ], { env: Object.assign({}, process.env, { AEGIS_SID_NAME: name }) });
         } catch (e) {
             throw fail(`cannot find the local account ${name}`, e);
         }
         const sid = String(out).trim();
+        if (sid === 'missing') throw Object.assign(fail(`cannot find the local account ${name}`), { missing: true });
         if (!ACCOUNT_SID_RE.test(sid)) throw fail(`no account SID for ${name}`, sid || 'empty answer');
         return sid;
     })();

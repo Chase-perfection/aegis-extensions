@@ -20,16 +20,19 @@ Breaking changes:
 - Windows Developer Mode, which lets any account make a symbolic link, stops
   sites and builds. The host health names it.
 
+- A site account holds rights on one project at a time. The first start of each
+  site after the update reads the access lists of every project once and takes
+  back what is left over, which can take minutes on a large site. When a
+  project changes account, access lists an application set on its own files in
+  `AEGIS_DATA_DIR` are dropped: they inherit the folder's again.
+
 Other changes:
 
 - Security: a site account holds rights on one project at a time. Before it
   starts another project, of another organisation maybe, its rights on the
   first are taken back and the files it wrote there are given to the service;
   until now both stayed. A project keeps its account across restarts.
-  `deploy\site-accounts.json` records which account holds which project. The
-  first start of each site after the update reads the access lists of every
-  project once and takes back what is left over, which can take minutes on a
-  large site. A site whose rights cannot be settled does not start; it is
+  `deploy\site-accounts.json` records which account holds which project. A site whose rights cannot be settled does not start; it is
   tried again.
 - Security: every process, scheduled task and BITS transfer of a build account
   is ended before a build, and again before its output is read. A process

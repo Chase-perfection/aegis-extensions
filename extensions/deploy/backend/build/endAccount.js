@@ -53,7 +53,7 @@ async function endAccount(account, { platform = process.platform, log = console.
     } catch (e) {
         const why = String(e.output || e.message).split(/\r?\n/)[0];
         throw Object.assign(new Error(`could not check what still runs as ${account}: ${why}`),
-            { code: 'sandbox_unavailable' }, e.code === NO_ACCOUNT_EXIT ? { sandboxStart: true } : { hostFault: true });
+            { code: 'sandbox_unavailable' }, e.code === NO_ACCOUNT_EXIT ? { sandboxStart: true, missing: true } : { hostFault: true });
     }
     const m = /^left (\d+) (\d+) (\d+) ended (\d+)\s*$/m.exec(String(out));
     if (!m) {

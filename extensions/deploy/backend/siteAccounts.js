@@ -144,9 +144,17 @@ function icacls(target, args) {
  * The icacls targets that cover what `dir` holds and go through no link:
  * `/T` enters a junction it meets, `/L` or not. A folder with a link below is
  * taken one level at a time.
+ *
+ * `open` is given a folder the backend cannot read: an account may close one
+ * of its own to everyone else. Without `open`, such a folder rejects.
  */
-async function targetsBelow(dir, realDir = fs.realpathSync.native(dir)) {
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+async function targetsBelow(dir, { realDir = fs.realpathSync.native(dir), open } = {}) {
+    const list = () => fs.promises.readdir(dir, { withFileTypes: true });
+    const entries = await list().catch(async (e) => {
+        if (!open || !['EPERM', 'EACCES'].includes(e.code)) throw e;
+        await open(dir);
+        return list();
+    });
     if (!entries.length) return { clean: true, targets: [] };
     const all = `${path.toNamespacedPath(dir)}\\*`;
     let clean = true;
@@ -154,8 +162,11 @@ async function targetsBelow(dir, realDir = fs.realpathSync.native(dir)) {
     for (const e of entries) {
         if (!e.isDirectory() && !e.isSymbolicLink()) continue;
         const full = path.join(dir, e.name);
-        if (!guard.isPlainDir(full, { dirent: e, realParent: realDir })) { clean = false; continue; }
-        const inside = await targetsBelow(full, path.join(realDir, e.name));
+        const plain = () => guard.isPlainDir(full, { dirent: e, realParent: realDir });
+        // A closed folder does not resolve either, and must not pass for a link.
+        if (open && !e.isSymbolicLink() && !plain()) await open(full);
+        if (!plain()) { clean = false; continue; }
+        const inside = await targetsBelow(full, { realDir: path.join(realDir, e.name), open });
         clean = clean && inside.clean;
         below.push(inside.clean ? { target: path.toNamespacedPath(full), recursive: true } : inside.targets);
     }
@@ -167,6 +178,9 @@ async function targetsBelow(dir, realDir = fs.realpathSync.native(dir)) {
 /**
  * Takes from `sid` everything it holds in a project nothing runs in.
  *
+ * Only then: the tree is read, then changed by path, and for a moment the keep
+ * file of `data` is open to whoever holds the folder.
+ *
  * Where it wrote, each entry is given to the service and inherits its list
  * again: that drops what the account set on its own files as well. Where it
  * only read, its entries are removed, those an earlier release wrote on every
@@ -174,15 +188,23 @@ async function targetsBelow(dir, realDir = fs.realpathSync.native(dir)) {
  */
 async function release(projectDir, sid, { run = icacls, acl = require('./keyAcl'), store = require('./projectStore') } = {}) {
     const { written, read: readable } = foldersOf(projectDir);
+    const me = `*${acl.serviceSid()}`;
+    // One folder the account closed: owned, then inheriting again. The owner
+    // may set the list but not the owner, SYSTEM the owner whatever the list.
+    const open = async (dir) => {
+        const target = path.toNamespacedPath(dir);
+        await run(target, ['/setowner', me]).catch(() => { });
+        await run(target, ['/reset']);
+        await run(target, ['/setowner', me]);
+    };
     const each = async (dir, args) => {
-        for (const t of (await targetsBelow(dir)).targets) await run(t.target, t.recursive ? [...args, '/T'] : args);
+        for (const t of (await targetsBelow(dir, { open })).targets) await run(t.target, t.recursive ? [...args, '/T'] : args);
     };
     for (const dir of written) {
         // The account's own right first: from here on it opens nothing new.
         await run(path.toNamespacedPath(dir), ['/remove', `*${sid}`]);
         if (!guard.isPlainDir(dir)) continue;
         const pinned = store.isPinnedDir(dir);
-        const me = `*${acl.serviceSid()}`;
         await run(path.toNamespacedPath(dir), ['/setowner', me]);
         await each(dir, ['/setowner', me]);
         await each(dir, ['/reset']);
@@ -223,7 +245,15 @@ async function claimNow(account, projectDir, accounts, {
         const configured = [...new Map([account, ...accounts].map((a) => [fold(a), a])).values()];
         const unknown = [];
         for (const name of configured) {
-            const sid = await sidOf(name);
+            let sid;
+            try {
+                sid = await sidOf(name);
+            } catch (e) {
+                // Listed but not on this host: it holds nothing under a SID
+                // anyone has, and only its own sites cannot start.
+                if (e.missing && name !== account) continue;
+                throw e;
+            }
             const known = all[fold(name)];
             // Made again under the same name, it is another account.
             if (!known || known.sid !== sid) unknown.push([name, sid]);
@@ -246,8 +276,7 @@ async function claimNow(account, projectDir, accounts, {
         for (const { name, record, p } of stale) {
             const dir = fromRecord(p);
             if (fs.existsSync(dir)) {
-                const known = configured.find((a) => fold(a) === name);
-                if (known && !ended.has(name)) await end(known);
+                if (!ended.has(name)) await end(name).catch((e) => { if (!e.missing) throw e; });
                 ended.add(name);
                 // A deployment of that project can rename a release meanwhile.
                 for (let left = 2; ; left--) {
