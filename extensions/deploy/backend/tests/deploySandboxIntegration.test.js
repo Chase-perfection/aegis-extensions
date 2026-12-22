@@ -316,7 +316,7 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
     // to the account.
     await t.test('what a build starts outside its Job is ended before its output is read', async (st) => {
         const count = () => pwsh(['-Command',
-            `@(Get-Process -IncludeUserName | Where-Object UserName -eq "$env:COMPUTERNAME\\${account}").Count; `
+            `@(Get-Process -IncludeUserName | Where-Object UserName -like '*\\${account}').Count; `
             + `@(Get-ScheduledTask | Where-Object { $_.Principal.UserId -like '*${account}' }).Count`]).trim().split(/\r?\n/).map(Number);
         const dir = staging();
         fs.writeFileSync(path.join(dir, 'build.cmd'), [
@@ -350,7 +350,7 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
             '/ru', account, '/rp', machineStore.getBuildAccountSecret(account), '/f'], { stdio: 'ignore' });
         execFileSync('schtasks', ['/run', '/tn', name], { stdio: 'ignore' });
         const alive = () => Number(pwsh(['-Command',
-            `@(Get-Process -IncludeUserName | Where-Object UserName -eq "$env:COMPUTERNAME\\${account}").Count`]).trim());
+            `@(Get-Process -IncludeUserName | Where-Object UserName -like '*\\${account}').Count`]).trim());
         const until = Date.now() + 15000;
         while (!alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
         assert.ok(alive() >= 1, 'the task started nothing: this test would prove nothing');
