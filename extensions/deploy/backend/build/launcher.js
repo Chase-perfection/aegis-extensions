@@ -9,6 +9,21 @@ const hostTools = require('./hostTools');
 
 const SCRIPT_PATH = path.join(__dirname, 'run-sandboxed-build.ps1');
 
+/**
+ * run-sandboxed-build.ps1's exit code when a Job still held a process of the
+ * account 30 s after it was ended: the account is not quiet, so the slot is
+ * taken out of service like a slot Windows refused, and nothing it wrote is read.
+ */
+const ACCOUNT_NOT_QUIET_EXIT = 4;
+
+/**
+ * How long pwsh has, once asked to stop, before it is killed: its own wait for
+ * the Job to empty is 30 s. Killing it is the last resort: a pwsh killed while
+ * Windows starts the build's process leaves that process suspended, outside
+ * any Job.
+ */
+const STOP_GRACE_MS = 45000;
+
 /** run-sandboxed-build.ps1's exit code when Windows refuses to start the process as the account. */
 const SANDBOX_START_EXIT = 3;
 
@@ -54,7 +69,8 @@ function buildSafeEnv(secret, buildEnv, toolDirs) {
  * stored password.
  */
 function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeoutMs, signal, buildEnv, installLog, buildLog },
-    { execFile = childProcess.execFile, secretFor = machineStore.getBuildAccountSecret } = {}) {
+    { execFile = childProcess.execFile, secretFor = machineStore.getBuildAccountSecret,
+        graceMs = STOP_GRACE_MS, stopAfterMs = timeoutMs + 15000 } = {}) {
     return new Promise((resolve, reject) => {
         for (const [name, value] of [['installLog', installLog], ['buildLog', buildLog]]) {
             if (!value) return reject(new Error(`runLauncher needs ${name}: pwsh opens the logs as SYSTEM, never in a folder the account writes`));
@@ -68,8 +84,15 @@ function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeou
 
         let result = null;
         let exited = false;
+        let stopped = null;
+        let boundTimer = null;
+        let killTimer = null;
+        let onAbort = null;
         const settle = () => {
             if (!result || !exited) return;
+            clearTimeout(boundTimer);
+            clearTimeout(killTimer);
+            if (signal && onAbort) signal.removeEventListener('abort', onAbort);
             if (result.err) reject(result.err);
             else resolve(result.out);
         };
@@ -86,12 +109,9 @@ function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeou
             '-BuildLog', buildLog
         ], {
             windowsHide: true,
-            timeout: timeoutMs + 15000,
-            // Cancelling from the build console kills pwsh, and the Job Object
-            // the script created is set to KILL_ON_JOB_CLOSE, so the install or
-            // build process inside it dies with its parent rather than being
-            // orphaned under a restricted account nobody can see.
-            signal,
+            // No `signal` and no `timeout` here: either would have execFile kill
+            // pwsh. A stop ends pwsh's stdin instead (stop() below), and the
+            // script ends the Job and waits for it to empty before it exits.
             // Only what pwsh.exe itself needs to start and run on Windows, plus
             // the one secret this script needs -- never a blanket pass-through of
             // process.env, so a future Aegis secret added elsewhere in the
@@ -99,6 +119,11 @@ function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeou
             // here deliberately.
             env: buildSafeEnv(secret, buildEnv, hostTools.toolDirs())
         }, (err, stdout, stderr) => {
+            if (err && stopped === 'cancel') {
+                err = Object.assign(err, { name: 'AbortError', code: 'ABORT_ERR' });
+            } else if (err && stopped === 'bound') {
+                err.timedOut = true;
+            }
             if (err) {
                 // The script asks pwsh for plain text; a pwsh older than 7.2
                 // ignores that and colours its errors anyway.
@@ -107,6 +132,10 @@ function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeou
                 // process as this account: the slot is broken, the project is
                 // not at fault, and nothing of it ran.
                 if (err.code === SANDBOX_START_EXIT) err.sandboxStart = true;
+                // Not quiet after its Job was ended: a slot fault as well, so
+                // the builder reads nothing the account wrote and the probe
+                // decides when the slot comes back.
+                if (err.code === ACCOUNT_NOT_QUIET_EXIT) Object.assign(err, { sandboxStart: true, accountNotQuiet: true });
                 result = { err };
             } else {
                 result = { out: String(stdout || '') };
@@ -117,6 +146,18 @@ function runLauncher({ workspace, homeDir, account, installCmd, buildCmd, timeou
             exited = true;
         } else {
             child.once('exit', () => { exited = true; settle(); });
+            const stop = (why) => {
+                if (stopped || exited) return;
+                stopped = why;
+                if (child.stdin) child.stdin.end();
+                killTimer = setTimeout(() => { if (!exited && child.kill) child.kill(); }, graceMs);
+            };
+            boundTimer = setTimeout(() => stop('bound'), stopAfterMs);
+            if (signal) {
+                onAbort = () => stop('cancel');
+                if (signal.aborted) onAbort();
+                else signal.addEventListener('abort', onAbort, { once: true });
+            }
         }
         settle();
     });
@@ -207,4 +248,4 @@ async function runFixed({ account, buildCmd, buildEnv, logDir, timeoutMs },
     }
 }
 
-module.exports = { runLauncher, runAsAccount, emptyFolders, buildSafeEnv, SANDBOX_START_EXIT, PURGE_CMD };
+module.exports = { runLauncher, runAsAccount, emptyFolders, buildSafeEnv, SANDBOX_START_EXIT, ACCOUNT_NOT_QUIET_EXIT, PURGE_CMD };
