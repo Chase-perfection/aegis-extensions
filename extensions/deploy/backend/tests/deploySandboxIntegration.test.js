@@ -309,6 +309,68 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.deepStrictEqual(fs.readdirSync(path.join(base, 'purge-logs')), []);
     });
 
+    // A data folder made before the keep file, pinned at a cold start: the
+    // site account itself moves every entry, a link as a link, and moves them
+    // back when one of them will not go.
+    await t.test('a legacy data folder is moved by the site account into a pinned one, and back when an entry stays', async (st) => {
+        const runtime = require('../runtime');
+        const projectStore = require('../projectStore');
+        const H = require('./helpers/reparse');
+        const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+        const site = path.join(process.env.ProgramData, `aegis-it-pin-${suffix}`);
+        const data = path.join(site, 'data');
+        const witness = path.join(site, 'witness');
+        st.after(() => H.removeNoFollow(site));
+        fs.mkdirSync(path.join(data, 'uploads'), { recursive: true });
+        fs.mkdirSync(witness);
+        fs.writeFileSync(path.join(witness, 'other.txt'), 'other');
+        fs.writeFileSync(path.join(data, 'app.db'), 'db');
+        fs.writeFileSync(path.join(data, 'uploads', 'a.png'), 'png');
+        fs.writeFileSync(path.join(data, 'my file.txt'), 'space');
+        fs.writeFileSync(path.join(data, '.hidden'), 'h');
+        execFileSync('attrib', ['+h', '+r', path.join(data, '.hidden')]);
+        fs.writeFileSync(path.join(data, '.aegis-keep'), 'the account wrote this');
+        H.junction(path.join(data, 'link'), witness);
+        const witnessDacl = H.saveDacl(witness, { tree: true });
+        // As c1 left it: the account has Modify on data.
+        await runtime.grantData(data, account);
+
+        const lines = [];
+        const out = await projectStore.pinLegacyData({
+            dataDir: data, account, grant: runtime.grantData, log: (l) => lines.push(l),
+            move: (o) => require('../build/launcher').moveAsAccount(Object.assign({ logDir: path.join(site, 'pin-logs') }, o))
+        });
+        assert.strictEqual(out, 'pinned', lines.join('\n'));
+        assert.strictEqual(projectStore.isPinnedDir(data), true);
+        assert.deepStrictEqual(fs.readdirSync(data).sort(), ['.aegis-keep', '.hidden', 'app.db', 'link', 'my file.txt', 'uploads']);
+        assert.strictEqual(fs.readFileSync(path.join(data, '.aegis-keep'), 'utf8'), '', 'the keep file is the one SYSTEM made');
+        assert.strictEqual(fs.readFileSync(path.join(data, 'uploads', 'a.png'), 'utf8'), 'png');
+        assert.strictEqual(fs.readFileSync(path.join(data, 'my file.txt'), 'utf8'), 'space');
+        assert.ok(fs.lstatSync(path.join(data, 'link')).isSymbolicLink(), 'the junction was moved as a junction');
+        assert.deepStrictEqual(fs.readdirSync(witness), ['other.txt']);
+        assert.strictEqual(H.saveDacl(witness, { tree: true }), witnessDacl);
+        assert.deepStrictEqual(fs.readdirSync(site).filter((n) => n.startsWith('data.legacy-')), []);
+
+        // A second project, one file its account may not delete: moved back.
+        const data2 = path.join(site, 'p2', 'data');
+        fs.mkdirSync(path.join(data2, 'uploads'), { recursive: true });
+        fs.writeFileSync(path.join(data2, 'stuck.db'), 's');
+        fs.writeFileSync(path.join(data2, 'uploads', 'b.png'), 'b');
+        await runtime.grantData(data2, account);
+        const sid = await require('../ancestorAcl').accountSid(account);
+        execFileSync(icacls, [path.join(data2, 'stuck.db'), '/deny', `*${sid}:(D)`, '/Q']);
+        const out2 = await projectStore.pinLegacyData({
+            dataDir: data2, account, grant: runtime.grantData, log: (l) => lines.push(l),
+            move: (o) => require('../build/launcher').moveAsAccount(Object.assign({ logDir: path.join(site, 'p2', 'pin-logs') }, o))
+        });
+        assert.strictEqual(out2, 'cancelled', lines.join('\n'));
+        assert.strictEqual(projectStore.isPinnedDir(data2), false);
+        assert.deepStrictEqual(fs.readdirSync(data2).sort(), ['stuck.db', 'uploads'], 'everything put back');
+        assert.strictEqual(fs.readFileSync(path.join(data2, 'uploads', 'b.png'), 'utf8'), 'b');
+        assert.deepStrictEqual(fs.readdirSync(path.join(site, 'p2')).filter((n) => n.startsWith('data.legacy-')), []);
+        assert.ok(lines.some((l) => l.includes('stuck.db')), lines.join('\n'));
+    });
+
     await t.test('a wrong stored password fails as the sandbox, names the Windows error, and takes the slot out', async () => {
         const good = machineStore.getBuildAccountSecret(account);
         machineStore.saveBuildAccountSecret(account, `Wrong-${crypto.randomBytes(8).toString('hex')}-9!`);

@@ -573,7 +573,7 @@ test('a parent below the root that is a mount point in its volume form: nothing 
 
 // The data root may itself be a junction, the operator's choice: a folder
 // named by its real path (a release behind `current`) still gets its parents.
-test('a data root that is a junction: a target named by its real path gets its parents, the root under neither form', { skip: !WIN && 'junctions are Windows only' }, async (t) => {
+test('a data root that is a junction: a target named by its real path still gets its parents under the real root', { skip: !WIN && 'junctions are Windows only' }, async (t) => {
     ancestorAcl._reset();
     const { root, mk } = realRoot(t);
     const real = mk('real-root');

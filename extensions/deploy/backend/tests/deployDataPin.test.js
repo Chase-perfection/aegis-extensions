@@ -216,3 +216,31 @@ test('the account moves entries by a fixed command, both paths through the envir
         assert.throws(() => launcher.moveAsAccount({ account: 'run-a', from: bad, to: 'C:\\s\\data', dropKeep: true, logDir: 'C:\\l' }, { launch: async () => { } }), TypeError);
     }
 });
+
+test('a data folder still in use is not pinned now, and nothing moves', async (t) => {
+    const { tenantPaths, dir, legacies } = legacy(t);
+    const { move, calls } = mover();
+    const lines = [];
+    const out = await projectStore.pinLegacyData({
+        dataDir: dir, account: 'run-a', move, deps: OFF_WIN, log: (l) => lines.push(l),
+        rename: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); }
+    });
+    assert.strictEqual(out, 'busy');
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(legacies(), []);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['.aegis-keep', 'app.db', 'uploads']);
+    assert.strictEqual(projectStore.isPinned(tenantPaths, 'site-a'), false);
+    assert.ok(lines.some((l) => l.includes('next cold start')), lines.join('\n'));
+});
+
+test('a folder left aside by an earlier attempt stops a new one, and the log names it', async (t) => {
+    const { dir, project, legacies } = legacy(t);
+    fs.mkdirSync(path.join(project, 'data.legacy-' + 'a'.repeat(32)));
+    const { move, calls } = mover();
+    const lines = [];
+    const out = await projectStore.pinLegacyData({ dataDir: dir, account: 'run-a', move, deps: OFF_WIN, log: (l) => lines.push(l) });
+    assert.strictEqual(out, 'left');
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(legacies().length, 1);
+    assert.ok(lines.some((l) => l.includes('data.legacy-' + 'a'.repeat(32))), lines.join('\n'));
+});
