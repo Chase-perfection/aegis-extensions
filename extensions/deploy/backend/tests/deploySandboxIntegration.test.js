@@ -467,7 +467,7 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         await runtime.grantData(data, account);
         // A folder and a file it closed to everyone but itself.
         assert.ok(await as(`mkdir "%IT_FILE%.d\\in" && echo l>"%IT_FILE%.d\\in\\l.txt" && icacls "%IT_FILE%.d\\in\\l.txt" /inheritance:r /grant "${account}:F" `
-            + `&& icacls "%IT_FILE%.d" /inheritance:r /grant "${account}:(OI)(CI)F"`), 'the account could not close its own folder');
+            + `&& icacls "%IT_FILE%.d" /inheritance:r /grant "${account}:(OI)(CI)F" "*S-1-3-4:(RA)"`), 'the account could not close its own folder');
         await siteAccounts.release(site, sid);
         assert.strictEqual(await as('type "%IT_FILE%.d\\in\\l.txt"'), false, 'it still reads what it had closed');
         assert.strictEqual(await as(`icacls "%IT_FILE%.d\\in\\l.txt" /grant "${account}:F"`), false, 'it still owns what it had closed');

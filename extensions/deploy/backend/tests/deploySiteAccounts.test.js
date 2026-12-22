@@ -183,9 +183,11 @@ test('ending an account waits for the removal it is making', async () => {
     assert.deepStrictEqual(order, ['other', 'removed', 'ended']);
 });
 
-// With the real icacls, unelevated. A well-known SID stands for the account
-// that leaves, another for the owner no test can set.
-test('real icacls: a release leaves no entry of the account, at any depth, and goes through no link', { skip: !WIN && 'icacls runs on Windows only' }, async (t) => {
+// For real: needs pwsh 7, which the CI runner has. A well-known SID stands for
+// the account that leaves; deploySandboxIntegration.test.js has a real one.
+const HAS_PWSH = WIN && childProcess.spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0;
+
+test('for real: a release leaves no entry of the account, at any depth, and goes through no link', { skip: !HAS_PWSH && process.env.AEGIS_REQUIRE_REAL_FS !== '1' && 'needs Windows and pwsh 7' }, async (t) => {
     const h = host(t, 'alpha/shop', 'beta/wiki');
     const OLD = 'S-1-5-19';
     const site = h.dir('alpha/shop');
@@ -244,4 +246,20 @@ test('real icacls: a release leaves no entry of the account, at any depth, and g
     // Closed on itself no more: the next account's right reaches it.
     icacls(data, '/grant', '*S-1-5-20:(OI)(CI)(M)');
     assert.match(H.saveDacl(path.join(data, 'app.db')), /;NS\)/);
+});
+
+test('a release takes the entry off each folder, gives back what they hold, and closes the keep file last', async (t) => {
+    const h = host(t, 'alpha/shop');
+    const site = h.dir('alpha/shop');
+    fs.mkdirSync(path.join(site, 'data.legacy-' + 'a'.repeat(32)));
+    fs.mkdirSync(path.join(site, 'staging'));
+    const steps = [];
+    const at = (d) => path.relative(site, d).split(path.sep).join('/').replace(/a{32}/, 'x');
+    await siteAccounts.release(site, 'S-1-5-19', {
+        run: async (d, args) => { steps.push(`${args.join(' ')} ${at(d)}`); },
+        give: async (dirs) => { steps.push(`give ${dirs.map(at).join(' ')}`); },
+        store: { isPinnedDir: (d) => path.basename(d) === 'data', protectKeepFile: (d) => { steps.push(`keep ${at(d)}`); } }
+    });
+    const dirs = ['data', 'data.legacy-x', 'run-home/3200', 'releases/abc'];
+    assert.deepStrictEqual(steps, [...dirs.map((d) => `/remove *S-1-5-19 ${d}`), `give ${dirs.join(' ')}`, 'keep data']);
 });

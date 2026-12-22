@@ -86,14 +86,12 @@ function subfolders(dir) {
     }
 }
 
-/** What a site account may have rights on in a project: what it writes, and what it reads. */
+/** The folders of a project a site account may have an entry on. */
 function foldersOf(projectDir) {
-    const top = subfolders(projectDir);
-    const named = (test) => top.filter((d) => test(path.basename(d)));
-    return {
-        written: [...named((n) => n === 'data' || n.startsWith('data.legacy-')), ...subfolders(path.join(projectDir, 'run-home'))],
-        read: [...named((n) => n === 'current'), ...subfolders(path.join(projectDir, 'releases'))]
-    };
+    return [
+        ...subfolders(projectDir).filter((d) => /^(data|current|data\.legacy-.*)$/.test(path.basename(d))),
+        ...subfolders(path.join(projectDir, 'run-home')), ...subfolders(path.join(projectDir, 'releases'))
+    ];
 }
 
 /** Every project folder of this host, from one of them: `<tenants>\<slug>\deploy\sites\<id>`. */
@@ -108,9 +106,8 @@ function allProjects(projectDir) {
 async function scan(sids, projectDir, acl) {
     const found = new Map(sids.map((s) => [s, []]));
     for (const project of allProjects(projectDir)) {
-        const { written, read: readable } = foldersOf(project);
         const here = new Set();
-        for (const dir of [...written, ...readable]) {
+        for (const dir of foldersOf(project)) {
             let entries;
             try {
                 entries = acl.daclEntries(dir).map((e) => e.sid);
@@ -127,94 +124,49 @@ async function scan(sids, projectDir, acl) {
     return found;
 }
 
-/**
- * icacls, from System32. Never with `/C`: it then exits 0 on entries it could
- * not change, a path over 260 characters for one. For the same reason each
- * path is given in its extended form.
- */
+/** icacls on `target` alone, from System32. No `/C`: it exits 0 on what it could not change. */
 function icacls(target, args) {
     const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe');
     return new Promise((resolve, reject) => {
-        childProcess.execFile(exe, [target, ...args, '/L', '/Q'], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+        childProcess.execFile(exe, [path.toNamespacedPath(target), ...args, '/L', '/Q'], { windowsHide: true },
             (err, stdout, stderr) => (err ? reject(new Error(String(stderr || stdout || err.message).trim().split(/\r?\n/)[0])) : resolve()));
     });
 }
 
 /**
- * The icacls targets that cover what `dir` holds and go through no link:
- * `/T` enters a junction it meets, `/L` or not. A folder with a link below is
- * taken one level at a time.
- *
- * `open` is given a folder the backend cannot read: an account may close one
- * of its own to everyone else. Without `open`, such a folder rejects.
+ * Gives to the service everything `dirs` hold, with no access list of its own
+ * (build/take-back.ps1). Not icacls, which cannot open what an account closed
+ * to everyone else, even as SYSTEM.
  */
-async function targetsBelow(dir, { realDir = fs.realpathSync.native(dir), open } = {}) {
-    const list = () => fs.promises.readdir(dir, { withFileTypes: true });
-    const entries = await list().catch(async (e) => {
-        if (!open || !['EPERM', 'EACCES'].includes(e.code)) throw e;
-        await open(dir);
-        return list();
-    });
-    if (!entries.length) return { clean: true, targets: [] };
-    const all = `${path.toNamespacedPath(dir)}\\*`;
-    let clean = true;
-    const below = [];
-    for (const e of entries) {
-        if (!e.isDirectory() && !e.isSymbolicLink()) continue;
-        const full = path.join(dir, e.name);
-        const plain = () => guard.isPlainDir(full, { dirent: e, realParent: realDir });
-        // A closed folder does not resolve either, and must not pass for a link.
-        if (open && !e.isSymbolicLink() && !plain()) await open(full);
-        if (!plain()) { clean = false; continue; }
-        const inside = await targetsBelow(full, { realDir: path.join(realDir, e.name), open });
-        clean = clean && inside.clean;
-        below.push(inside.clean ? { target: path.toNamespacedPath(full), recursive: true } : inside.targets);
+function takeBack(dirs) {
+    const env = { AEGIS_TAKE_BACK: JSON.stringify(dirs) };
+    for (const name of ['SystemRoot', 'windir', 'PATH', 'Path', 'TEMP', 'TMP', 'ComSpec', 'ProgramData', 'PSModulePath']) {
+        if (process.env[name] !== undefined) env[name] = process.env[name];
     }
-    return clean
-        ? { clean, targets: [{ target: all, recursive: true }] }
-        : { clean, targets: [{ target: all, recursive: false }, ...below.flat()] };
+    return new Promise((resolve, reject) => {
+        childProcess.execFile('pwsh', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'build', 'take-back.ps1')],
+            { env, windowsHide: true }, (err, stdout, stderr) => (err
+                ? reject(new Error(String(stderr || err.message).trim().split(/\r?\n/)[0])) : resolve(Number(stdout))));
+    });
 }
 
 /**
  * Takes from `sid` everything it holds in a project nothing runs in.
  *
- * Only then: the tree is read, then changed by path, and for a moment the keep
- * file of `data` is open to whoever holds the folder.
- *
- * Where it wrote, each entry is given to the service and inherits its list
- * again: that drops what the account set on its own files as well. Where it
- * only read, its entries are removed, those an earlier release wrote on every
- * file included.
+ * Only then: for a moment the keep file of `data` is open to whoever holds
+ * the folder. The entry of each folder goes first, then what the folder holds
+ * is given to the service and inherits its list again. That drops what the
+ * account set on its own files, and the entries an earlier release wrote on
+ * every file.
  */
-async function release(projectDir, sid, { run = icacls, acl = require('./keyAcl'), store = require('./projectStore') } = {}) {
-    const { written, read: readable } = foldersOf(projectDir);
-    const me = `*${acl.serviceSid()}`;
-    // One folder the account closed: owned, then inheriting again. The owner
-    // may set the list but not the owner, SYSTEM the owner whatever the list.
-    const open = async (dir) => {
-        const target = path.toNamespacedPath(dir);
-        await run(target, ['/setowner', me]).catch(() => { });
-        await run(target, ['/reset']);
-        await run(target, ['/setowner', me]);
-    };
-    const each = async (dir, args) => {
-        for (const t of (await targetsBelow(dir, { open })).targets) await run(t.target, t.recursive ? [...args, '/T'] : args);
-    };
-    for (const dir of written) {
-        // The account's own right first: from here on it opens nothing new.
-        await run(path.toNamespacedPath(dir), ['/remove', `*${sid}`]);
-        if (!guard.isPlainDir(dir)) continue;
-        const pinned = store.isPinnedDir(dir);
-        await run(path.toNamespacedPath(dir), ['/setowner', me]);
-        await each(dir, ['/setowner', me]);
-        await each(dir, ['/reset']);
-        // The keep file inherits like the rest now: closed again.
-        if (pinned) store.protectKeepFile(dir, { acl });
-    }
-    for (const dir of readable) {
-        await run(path.toNamespacedPath(dir), ['/remove', `*${sid}`]);
-        if (guard.isPlainDir(dir)) await each(dir, ['/remove', `*${sid}`]);
-    }
+async function release(projectDir, sid, { run = icacls, give = takeBack, acl = require('./keyAcl'), store = require('./projectStore') } = {}) {
+    const dirs = foldersOf(projectDir);
+    for (const dir of dirs) await run(dir, ['/remove', `*${sid}`]);
+    // A link had its own entry removed, and is not entered.
+    const plain = dirs.filter((dir) => guard.isPlainDir(dir));
+    const pinned = plain.filter((dir) => store.isPinnedDir(dir));
+    if (plain.length) await give(plain);
+    for (const dir of pinned) store.protectKeepFile(dir, { acl });
 }
 
 let queue = Promise.resolve();
@@ -320,4 +272,4 @@ function exclusive(account, job) {
     return mine;
 }
 
-module.exports = { choose, claim, release, exclusive, targetsBelow, foldersOf, _read: read };
+module.exports = { choose, claim, release, exclusive, _read: read };
