@@ -10,6 +10,7 @@
   "routePrefixes": ["/api/deploy"],
   "backend": "backend/routes.js",
   "provision": "backend/build/setup/Provision.ps1",
+  "grantsOwnAncestors": true,
   "prerequisites": [{ "id": "git", "required": true }, { "id": "python" }, { "id": "node" }],
   "requiresHostOptIn": true,
   "signature": null
