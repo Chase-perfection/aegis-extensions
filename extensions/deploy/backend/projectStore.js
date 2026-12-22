@@ -69,10 +69,98 @@ function dataDir(tenantPaths, id) {
     return path.join(projectDir(tenantPaths, id), 'data');
 }
 
-/** Creates it if it is not there. Idempotent, so every caller may just call. */
-function ensureDataDir(tenantPaths, id) {
+/**
+ * The file that keeps `data` from ever being empty. The site account has
+ * Modify on `data` and could, once it is empty, turn it into a junction to
+ * another organisation's folder while SYSTEM reads or writes there; NTFS
+ * refuses a mount point on a folder that holds anything. Owned by SYSTEM, its
+ * own protected list names no account, and Modify on `data` carries no
+ * FILE_DELETE_CHILD: the account can neither remove, rename nor rewrite it.
+ */
+const KEEP_FILE = '.aegis-keep';
+
+/**
+ * Says `data` was pinned, beside it in the project folder, which no account
+ * writes. Never read from `data` itself: before the update the account could
+ * put a `.aegis-keep` of its own there, one it can remove. Holds the folder's
+ * file id at pinning, so a `data` put back by hand is pinned again, and the
+ * count of cancelled pinnings of a legacy folder.
+ */
+function pinFile(tenantPaths, id) {
+    return path.join(projectDir(tenantPaths, id), 'data.pin.json');
+}
+
+function readPin(tenantPaths, id) {
+    try {
+        const pin = JSON.parse(fs.readFileSync(pinFile(tenantPaths, id), 'utf8'));
+        return pin && typeof pin === 'object' ? pin : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writePin(tenantPaths, id, pin) {
+    const file = pinFile(tenantPaths, id);
+    const tmp = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(pin), { flag: 'wx' });
+    fs.renameSync(tmp, file);
+}
+
+/**
+ * Whether `data` is pinned: the pin file names this very folder, and the keep
+ * file is a plain file in it, by the folder's own listing.
+ */
+function isPinned(tenantPaths, id) {
+    const pin = readPin(tenantPaths, id);
+    if (!pin || typeof pin.ino !== 'string') return false;
     const dir = dataDir(tenantPaths, id);
-    fs.mkdirSync(dir, { recursive: true });
+    try {
+        if (String(fs.lstatSync(dir, { bigint: true }).ino) !== pin.ino) return false;
+        const keep = fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.name === KEEP_FILE);
+        return !!(keep && keep.isFile() && !keep.isSymbolicLink());
+    } catch (_) {
+        return false;
+    }
+}
+
+/**
+ * The keep file in a `data` no account has a right on yet: made, given to
+ * SYSTEM, its list cut to SYSTEM and Administrators (and the account the
+ * backend runs as, when that is neither), then the pin written.
+ */
+function pinNewData(tenantPaths, id, { platform = process.platform, acl = require('./keyAcl') } = {}) {
+    const dir = dataDir(tenantPaths, id);
+    const keep = path.join(dir, KEEP_FILE);
+    fs.writeFileSync(keep, '', { flag: 'wx' });
+    if (platform === 'win32') {
+        const me = acl.serviceSid();
+        const entries = [
+            { sid: acl.SYSTEM_SID, rights: 'F', inherit: false },
+            { sid: acl.ADMINISTRATORS_SID, rights: 'F', inherit: false }
+        ];
+        if (me !== acl.SYSTEM_SID && me !== acl.ADMINISTRATORS_SID) entries.push({ sid: me, rights: 'F', inherit: false });
+        if (me === acl.SYSTEM_SID) acl.setOwner(keep, acl.SYSTEM_SID);
+        acl.exactDacl(keep, entries);
+    }
+    writePin(tenantPaths, id, { ino: String(fs.lstatSync(dir, { bigint: true }).ino), attempts: 0 });
+}
+
+/**
+ * Creates it if it is not there, pinned from birth (pinNewData): nobody has
+ * a right on it yet. Idempotent, so every caller may just call. A `data`
+ * already there is returned as it is: one made before the keep file is
+ * pinned at the site's next cold start (runtime), by the site account.
+ */
+function ensureDataDir(tenantPaths, id, deps) {
+    const dir = dataDir(tenantPaths, id);
+    fs.mkdirSync(projectDir(tenantPaths, id), { recursive: true });
+    try {
+        fs.mkdirSync(dir);
+    } catch (e) {
+        if (e.code === 'EEXIST') return dir;
+        throw e;
+    }
+    pinNewData(tenantPaths, id, deps);
     return dir;
 }
 
@@ -432,7 +520,7 @@ function allTenants(tenantsRootDir, pathsFor) {
 
 module.exports = {
     PROJECT_ID_RE, HISTORY_LIMIT,
-    deployRoot, projectDir, currentDir, dataDir, ensureDataDir,
+    deployRoot, projectDir, currentDir, dataDir, ensureDataDir, isPinned, readPin, writePin, pinNewData, KEEP_FILE,
     listProjects: readAll, getProject, saveProject, deleteProject, purgeParked, resumePurges, listResidues, idFor,
     addHistory, skipTicks, tenantsWithProjects, allTenants
 };

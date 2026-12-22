@@ -117,6 +117,15 @@ function takeOwnership(dir, { run = defaultRun, platform = process.platform } = 
     }
 }
 
+/** Makes `sid` the owner of `target` alone, never through a link (needs SeRestorePrivilege, which SYSTEM holds). */
+function setOwner(target, sid, { run = defaultRun } = {}) {
+    try {
+        run('icacls', [target, '/setowner', `*${sid}`, '/L', '/Q']);
+    } catch (e) {
+        throw fail(`cannot give ${target} to ${sid}`, stderrOf(e));
+    }
+}
+
 function restrict(target, inherit, mode, { run = defaultRun, platform = process.platform, admins = false } = {}) {
     if (platform !== 'win32') {
         fs.chmodSync(target, mode);
@@ -513,5 +522,5 @@ function serviceSid({ run = defaultRun } = {}) {
 
 module.exports = {
     protect, protectDir, takeOwnership, resetChildren, assertNoLinks, SYSTEM_SID, ADMINISTRATORS_SID, untrustedEntries,
-    daclEntries, hasExplicitGrant, exactDacl, daclMatches, serviceSid
+    daclEntries, hasExplicitGrant, exactDacl, daclMatches, serviceSid, setOwner
 };
