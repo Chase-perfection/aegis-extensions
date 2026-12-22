@@ -479,6 +479,7 @@ async function purgeParked(parked, deps = {}) {
         accounts = () => require('./runtime').accounts(),
         sidOf = (a) => require('./ancestorAcl').accountSid(a),
         runAs = (o) => require('./build/launcher').runAsAccount(o),
+        settle = (a) => require('./build/endAccount').settleAccounts(a, [a]),
         acl = require('./keyAcl'),
         platform = process.platform
     } = deps;
@@ -521,6 +522,16 @@ async function purgeParked(parked, deps = {}) {
                 plan.push({ dir, accounts: [...new Set(explicit.filter((sid) => bySid.has(sid)).map((sid) => bySid.get(sid)))] });
             }
             if (plan.some((p) => p.accounts.length)) {
+                // Before the accounts remove anything: the check made once
+                // per account ends all its processes, a removal included.
+                for (const account of new Set(plan.flatMap((p) => p.accounts))) {
+                    try {
+                        await settle(account);
+                    } catch (e) {
+                        console.warn(`[Deploy] ${parked}: ${e.message}; purged by a later sweep`);
+                        return { busy: true };
+                    }
+                }
                 const logDir = guard.makeSystemDir(path.join(parked, 'purge-logs'), { platform, acl });
                 for (const { dir, accounts: who } of plan) {
                     for (const account of who) {
