@@ -137,7 +137,8 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         // Made before the start, as projectStore.ensureDataDir does: the right
         // is set on the folder itself, and a folder that is not there stops it.
         fs.mkdirSync(path.join(site, 'data'));
-        st.after(() => fs.rmSync(site, { recursive: true, force: true }));
+        // Windows frees the folder a little after the process that ran in it.
+        st.after(() => fs.rmSync(site, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
         // whoami and not os.userInfo(): the latter asks Windows for the
         // account's profile folder, and a batch logon loads no profile, so
         // libuv answers ENOMEM. The build test identifies the account the same way.
@@ -192,7 +193,8 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         const data = path.join(site, 'data');
         fs.mkdirSync(path.join(release, 'lib'), { recursive: true });
         fs.mkdirSync(data, { recursive: true });
-        st.after(() => fs.rmSync(site, { recursive: true, force: true }));
+        // Windows frees the folder a little after the process that ran in it.
+        st.after(() => fs.rmSync(site, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
         fs.writeFileSync(path.join(release, 'lib', 'x.js'), "module.exports = 'lib-loaded';\n");
         fs.writeFileSync(path.join(release, 'server.js'), [
             "const fs = require('fs');",
