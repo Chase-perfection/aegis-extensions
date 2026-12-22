@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24.24.0'
 
       # Mirrors backend/src/lib/extensionLoader.js. Also refuses an index.json that
       # disagrees with the store.json files it is generated from.
