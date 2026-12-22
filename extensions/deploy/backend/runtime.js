@@ -42,6 +42,7 @@ const { spawn, execFile } = require('child_process');
 const machineStore = require('./machineStore');
 const hostTools = require('./build/hostTools');
 const ancestorAcl = require('./ancestorAcl');
+const siteAccounts = require('./siteAccounts');
 const { makeSystemDir, removeTree } = require('./build/symlinkGuard');
 
 const SCRIPT_PATH = path.join(__dirname, 'runtime', 'run-sandboxed-server.ps1');
@@ -269,8 +270,11 @@ function ensureReaper() {
  * deployment forever behind a project that is simply still running. The count of
  * node projects an install can hold is the count of accounts it was given, and
  * the refusal says so.
+ *
+ * Among the free ones, the account that already holds rights on `projectDir`
+ * first (siteAccounts.js): a restart then moves no right.
  */
-function accountFor(slug, projectId) {
+function accountFor(slug, projectId, projectDir) {
     const k = key(slug, projectId);
     const held = running.get(k);
     if (held) return held.account;
@@ -278,7 +282,7 @@ function accountFor(slug, projectId) {
 
     const names = accounts();
     const taken = new Set([...Array.from(running.values()).map((r) => r.account), ...Array.from(starting.values()).map((s) => s.account)]);
-    const free = names.find((name) => !taken.has(name));
+    const free = siteAccounts.choose(names.filter((name) => !taken.has(name)), projectDir);
     if (!free) {
         throw Object.assign(
             new Error(`every runtime account is in use (${names.length} configured)`),
@@ -386,7 +390,7 @@ async function restartNow({ slug, project, dir, startCmd, env, spawn, report, dr
     const previous = running.get(k) || null;
     const slot = previous && previous.slot === 0 ? 1 : 0;
     const port = portFor(project.port, slot);
-    const account = accountFor(slug, project.id);
+    const account = accountFor(slug, project.id, projectDirOf(dir));
     const start = { account, child: null, cancelled: false };
     starting.set(k, start);
     try {
@@ -729,6 +733,8 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
     // Before anything of the project is touched, its data folder included.
     await require('./build/endAccount').settleAccounts(account,
         accounts().filter((a) => machineStore.getBuildAccountSecret(a)));
+    // With a version still running, this was done when that one started.
+    if (!(keepPorts || []).length) await siteAccounts.claim(account, projectDirOf(dir), accounts());
 
     const childEnv = {
         AEGIS_BUILD_ACCOUNT_SECRET: secret,

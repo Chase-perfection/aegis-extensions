@@ -1688,6 +1688,12 @@ and after each build, those of the build account. These accounts are Aegis's
 own: nothing else on the host may run as them. A build cannot leave anything
 running behind it.
 
+Accounts. A site account holds rights on one project at a time, and a project
+keeps its account across restarts. When a project changes account, the files in
+`data/` and `run-home/` are given to the service and inherit the folder's
+access list again, so an access list an application set on its own files is
+dropped. The next account can read and change them all.
+
 Links. A folder above these, under the data root, that is a junction, a mount
 point or a symbolic link stops the start and the build: the host is at fault,
 not the project. The data root itself may be a junction. A host with Windows

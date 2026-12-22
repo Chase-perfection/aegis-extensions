@@ -143,19 +143,22 @@ function pinNewData(tenantPaths, id, deps) {
     pinNewDir(dataDir(tenantPaths, id), deps);
 }
 
-function pinNewDir(dir, { platform = process.platform, acl = require('./keyAcl'), attempts = 0 } = {}) {
+/** Closes the keep file of `dir` to every account but SYSTEM, Administrators and the service. */
+function protectKeepFile(dir, { acl = require('./keyAcl') } = {}) {
     const keep = path.join(dir, KEEP_FILE);
-    fs.writeFileSync(keep, '', { flag: 'wx' });
-    if (platform === 'win32') {
-        const me = acl.serviceSid();
-        const entries = [
-            { sid: acl.SYSTEM_SID, rights: 'F', inherit: false },
-            { sid: acl.ADMINISTRATORS_SID, rights: 'F', inherit: false }
-        ];
-        if (me !== acl.SYSTEM_SID && me !== acl.ADMINISTRATORS_SID) entries.push({ sid: me, rights: 'F', inherit: false });
-        if (me === acl.SYSTEM_SID) acl.setOwner(keep, acl.SYSTEM_SID);
-        acl.exactDacl(keep, entries);
-    }
+    const me = acl.serviceSid();
+    const entries = [
+        { sid: acl.SYSTEM_SID, rights: 'F', inherit: false },
+        { sid: acl.ADMINISTRATORS_SID, rights: 'F', inherit: false }
+    ];
+    if (me !== acl.SYSTEM_SID && me !== acl.ADMINISTRATORS_SID) entries.push({ sid: me, rights: 'F', inherit: false });
+    if (me === acl.SYSTEM_SID) acl.setOwner(keep, acl.SYSTEM_SID);
+    acl.exactDacl(keep, entries);
+}
+
+function pinNewDir(dir, { platform = process.platform, acl = require('./keyAcl'), attempts = 0 } = {}) {
+    fs.writeFileSync(path.join(dir, KEEP_FILE), '', { flag: 'wx' });
+    if (platform === 'win32') protectKeepFile(dir, { acl });
     writePinOf(dir, { ino: String(fs.lstatSync(dir, { bigint: true }).ino), attempts });
 }
 
@@ -478,7 +481,7 @@ async function purgeParked(parked, deps = {}) {
         waitAgain,
         accounts = () => require('./runtime').accounts(),
         sidOf = (a) => require('./ancestorAcl').accountSid(a),
-        runAs = (o) => require('./build/launcher').runAsAccount(o),
+        runAs = (o) => require('./siteAccounts').exclusive(o.account, () => require('./build/launcher').runAsAccount(o)),
         settle = (a) => require('./build/endAccount').settleAccounts(a, [a]),
         acl = require('./keyAcl'),
         platform = process.platform
@@ -650,7 +653,7 @@ function allTenants(tenantsRootDir, pathsFor) {
 module.exports = {
     PROJECT_ID_RE, HISTORY_LIMIT,
     deployRoot, projectDir, currentDir, dataDir, ensureDataDir, isPinned, readPin, writePin, pinNewData, KEEP_FILE,
-    isPinnedDir, pinLegacyData, PIN_CANCELS,
+    isPinnedDir, protectKeepFile, pinLegacyData, PIN_CANCELS,
     listProjects: readAll, getProject, saveProject, deleteProject, purgeParked, resumePurges, listResidues, idFor,
     addHistory, skipTicks, tenantsWithProjects, allTenants
 };
