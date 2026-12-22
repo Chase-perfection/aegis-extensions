@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 
 const projectStore = require('./projectStore');
+const guard = require('./build/symlinkGuard');
 
 /**
  * What a database file may be called.
@@ -60,6 +61,31 @@ function fail(code, message) {
  * not allowed" and "the file is not there" are different sentences for the
  * operator.
  */
+/**
+ * Whether `name` in `dir` is a plain file by the folder's own listing: not a
+ * link of any kind, not a folder. `absent` says what a missing entry answers.
+ */
+function plainEntry(dir, name, { absent = false } = {}) {
+    const entry = fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.name.toLowerCase() === name.toLowerCase());
+    if (!entry) return absent;
+    return entry.isFile() && !entry.isSymbolicLink();
+}
+
+/**
+ * The database file and the three a SQLite writer opens beside it, each a
+ * plain file or absent, in a `data` folder that is itself a plain folder.
+ * Checked before SYSTEM opens them: a site account writes this folder.
+ */
+function assertPlainDbFiles(dbFile) {
+    const dir = path.dirname(dbFile);
+    if (!guard.isPlainDir(dir)) throw fail('bad_file', `${dir} is not a plain folder`);
+    const base = path.basename(dbFile);
+    for (const name of [base, `${base}-journal`, `${base}-wal`, `${base}-shm`]) {
+        if (!plainEntry(dir, name, { absent: true })) throw fail('bad_file', `${name} is a link or a folder, which Aegis will not open`);
+    }
+    return dbFile;
+}
+
 function resolveFile(tenantPaths, projectId, name) {
     if (typeof name !== 'string' || !FILE_RE.test(name)) {
         throw fail('bad_file', `not a database file name: ${name}`);
@@ -77,6 +103,11 @@ function resolveFile(tenantPaths, projectId, name) {
         st = fs.lstatSync(full);
     } catch (_) {
         throw fail('unknown_file', `${name} is not in this project's data folder`);
+    }
+    // The folder, and the entry by the folder's own listing: `lstat` does not
+    // read every kind of link as one.
+    if (!guard.isPlainDir(dir) || !plainEntry(dir, name)) {
+        throw fail('bad_file', `${name} is a link, which Aegis will not follow`);
     }
     if (st.isSymbolicLink()) {
         throw fail('bad_file', `${name} is a link, which Aegis will not follow`);
@@ -100,6 +131,7 @@ function resolveFile(tenantPaths, projectId, name) {
  */
 function list(tenantPaths, projectId) {
     const dir = projectStore.dataDir(tenantPaths, projectId);
+    if (!guard.isPlainDir(dir)) return [];
     let entries;
     try {
         entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -131,4 +163,4 @@ function list(tenantPaths, projectId) {
         });
 }
 
-module.exports = { FILE_RE, SUFFIXES, looksLikeDb, resolveFile, list };
+module.exports = { FILE_RE, SUFFIXES, looksLikeDb, resolveFile, list, assertPlainDbFiles };

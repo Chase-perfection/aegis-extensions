@@ -28,6 +28,7 @@
 'use strict';
 
 const path = require('path');
+const projectData = require('./projectData');
 
 const projectStore = require('./projectStore');
 const projectStorage = require('./projectStorage');
@@ -98,7 +99,8 @@ function register(router, { requireOptIn, requireRole, projectOr404, postgres, r
             }),
             connect: (opts) => postgres.connect(opts),
             reader: readOnlyDb,
-            file: path.join(projectStore.ensureDataDir(req.tenantPaths, project.id), project.dbFile || migrations.DEFAULT_DB),
+            file: projectData.assertPlainDbFiles(
+                path.join(projectStore.ensureDataDir(req.tenantPaths, project.id), project.dbFile || migrations.DEFAULT_DB)),
             migrationsDir: versionDir ? pgMigrations.dirFor(versionDir, project) : null,
             sha: project.lastSha || null,
             // Stops the process, then waits out the drain. A version replaced

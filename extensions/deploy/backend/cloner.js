@@ -892,5 +892,5 @@ module.exports = {
     cloneToCurrent, publish, promote, rollback, swapOnto,
     listReleases, adoptPrevious, releasesDir, RELEASES_KEPT,
     assertServableAsIs, looksLikeSource, redact, gitExe, windowsRefuses, fetchBranch,
-    probeSandbox, sandboxHealth: () => accountPool.defaultPool.health()
+    probeSandbox, sandboxHealth: () => require('./build/hostChecks').withHostFault(accountPool.defaultPool.health())
 };

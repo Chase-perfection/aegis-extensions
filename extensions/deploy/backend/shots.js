@@ -101,8 +101,18 @@ function useChrome(deps) {
     };
 }
 
+/**
+ * In `<project>\shots`, beside `data` and not in it: SYSTEM writes the
+ * picture, and `data` is a folder the site account writes, where a link left
+ * in place of the file would carry that write anywhere. `shots` is a folder
+ * only SYSTEM and Administrators open.
+ */
+function shotsDir(tenantPaths, projectId) {
+    return path.join(projectStore.projectDir(tenantPaths, projectId), 'shots');
+}
+
 function shotPath(tenantPaths, projectId) {
-    return path.join(projectStore.dataDir(tenantPaths, projectId), FILE);
+    return path.join(shotsDir(tenantPaths, projectId), FILE);
 }
 
 function has(tenantPaths, projectId) {
@@ -232,7 +242,8 @@ async function run(tenantPaths, project, slug) {
 
         const png = await page.screenshot({ type: 'png', fullPage: false });
 
-        const dir = projectStore.ensureDataDir(tenantPaths, project.id);
+        fs.mkdirSync(projectStore.projectDir(tenantPaths, project.id), { recursive: true });
+        const dir = require('./build/symlinkGuard').makeSystemDir(shotsDir(tenantPaths, project.id));
         const target = path.join(dir, FILE);
         // Written beside and renamed: the route serves this file, and a reader
         // arriving mid-write would otherwise get a truncated PNG rather than
@@ -270,4 +281,4 @@ function capture({ tenantPaths, project, slug }) {
     return chain;
 }
 
-module.exports = { useChrome, capture, has, remove, shotPath, FILE };
+module.exports = { useChrome, capture, has, remove, shotPath, shotsDir, FILE };

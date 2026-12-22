@@ -97,6 +97,8 @@ async function run(options) {
 
     const dir = opts.dir;
     const dbFile = opts.dbFile;
+    // SYSTEM is about to open these in a folder the site account writes.
+    require('./projectData').assertPlainDbFiles(dbFile);
     const applied = await writable.appliedMigrations(dbFile);
     const todo = pending(dir, applied);
 

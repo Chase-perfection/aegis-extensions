@@ -321,6 +321,8 @@ async function buildInSandbox(opts) {
     // "'python' n'est pas reconnu" inside the sandbox, which reads as the
     // project's fault. The drawer's "Install what is missing" is the fix.
     // Windows only, like the sandbox: elsewhere no folder holds a python.exe.
+    // A host fault, before any account is taken: none is to blame.
+    require('./hostChecks').assertSafeHost('sandbox_unavailable');
     const tool = process.platform === 'win32'
         ? hostTools.missingTool([opts.installCmd, opts.buildCmd], (opts.toolDirs || hostTools.toolDirs)())
         : null;

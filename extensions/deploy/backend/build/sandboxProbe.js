@@ -30,6 +30,9 @@ async function probeAll({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs =
 }
 
 async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, fs, account }) {
+    // The host may run nothing: no account is borrowed, none is taken out.
+    const hostReason = require('./hostChecks').hostFault();
+    if (hostReason) return { account, ok: false, error: hostReason };
     // Listed for sites too: never run, never walked (accountPool.js).
     if (pool.isExcluded && pool.isExcluded(account)) {
         const row = pool.health().find((h) => h.account === account);

@@ -696,6 +696,7 @@ function servedFolder(dir) {
 }
 
 async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey, keepPorts }) {
+    require('./build/hostChecks').assertSafeHost('runtime_acl_failed');
     const secret = machineStore.getBuildAccountSecret(account);
     if (!secret) {
         throw Object.assign(
