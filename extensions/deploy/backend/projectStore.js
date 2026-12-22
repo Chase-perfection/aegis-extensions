@@ -86,34 +86,45 @@ const KEEP_FILE = '.aegis-keep';
  * file id at pinning, so a `data` put back by hand is pinned again, and the
  * count of cancelled pinnings of a legacy folder.
  */
-function pinFile(tenantPaths, id) {
-    return path.join(projectDir(tenantPaths, id), 'data.pin.json');
+function pinFileOf(data) {
+    return path.join(path.dirname(data), 'data.pin.json');
 }
 
-function readPin(tenantPaths, id) {
+function readPinOf(data) {
     try {
-        const pin = JSON.parse(fs.readFileSync(pinFile(tenantPaths, id), 'utf8'));
+        const pin = JSON.parse(fs.readFileSync(pinFileOf(data), 'utf8'));
         return pin && typeof pin === 'object' ? pin : null;
     } catch (_) {
         return null;
     }
 }
 
-function writePin(tenantPaths, id, pin) {
-    const file = pinFile(tenantPaths, id);
+function writePinOf(data, pin) {
+    const file = pinFileOf(data);
     const tmp = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(pin), { flag: 'wx' });
     fs.renameSync(tmp, file);
+}
+
+function readPin(tenantPaths, id) {
+    return readPinOf(dataDir(tenantPaths, id));
+}
+
+function writePin(tenantPaths, id, pin) {
+    writePinOf(dataDir(tenantPaths, id), pin);
+}
+
+function isPinned(tenantPaths, id) {
+    return isPinnedDir(dataDir(tenantPaths, id));
 }
 
 /**
  * Whether `data` is pinned: the pin file names this very folder, and the keep
  * file is a plain file in it, by the folder's own listing.
  */
-function isPinned(tenantPaths, id) {
-    const pin = readPin(tenantPaths, id);
+function isPinnedDir(dir) {
+    const pin = readPinOf(dir);
     if (!pin || typeof pin.ino !== 'string') return false;
-    const dir = dataDir(tenantPaths, id);
     try {
         if (String(fs.lstatSync(dir, { bigint: true }).ino) !== pin.ino) return false;
         const keep = fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.name === KEEP_FILE);
@@ -128,8 +139,11 @@ function isPinned(tenantPaths, id) {
  * SYSTEM, its list cut to SYSTEM and Administrators (and the account the
  * backend runs as, when that is neither), then the pin written.
  */
-function pinNewData(tenantPaths, id, { platform = process.platform, acl = require('./keyAcl') } = {}) {
-    const dir = dataDir(tenantPaths, id);
+function pinNewData(tenantPaths, id, deps) {
+    pinNewDir(dataDir(tenantPaths, id), deps);
+}
+
+function pinNewDir(dir, { platform = process.platform, acl = require('./keyAcl'), attempts = 0 } = {}) {
     const keep = path.join(dir, KEEP_FILE);
     fs.writeFileSync(keep, '', { flag: 'wx' });
     if (platform === 'win32') {
@@ -142,7 +156,85 @@ function pinNewData(tenantPaths, id, { platform = process.platform, acl = requir
         if (me === acl.SYSTEM_SID) acl.setOwner(keep, acl.SYSTEM_SID);
         acl.exactDacl(keep, entries);
     }
-    writePin(tenantPaths, id, { ino: String(fs.lstatSync(dir, { bigint: true }).ino), attempts: 0 });
+    writePinOf(dir, { ino: String(fs.lstatSync(dir, { bigint: true }).ino), attempts });
+}
+
+/** Pinnings of a legacy `data` cancelled before one is kept with what would not move. */
+const PIN_CANCELS = 2;
+
+/**
+ * Pins a `data` made before the keep file, at a cold start: no process of the
+ * project runs. SYSTEM writes nothing in the old folder; the site account
+ * moves its own entries out of it.
+ *
+ * 1. `data` is renamed `data.legacy-<hex>` in the project folder, which no
+ *    account writes; a rename does not follow the last component. Found to be
+ *    a link once renamed, it is removed as one and nothing of it is moved.
+ * 2. A new `data`, pinned from birth, given to the account (`grant`).
+ * 3. `move` has the account move every entry across, dropping a
+ *    `.aegis-keep` of its own; on one volume a move is a rename.
+ * 4. Nothing left: the old folder goes (not recursively). Something left (a
+ *    file the account made unmovable, or held open): the account moves it all
+ *    back and the old folder is put back, unpinned, twice at most, then the
+ *    pinned folder is kept and what stayed behind is left in
+ *    `data.legacy-*`, never walked.
+ *
+ * Returns 'pinned', 'cancelled' or 'pinned-with-residue'.
+ */
+async function pinLegacyData({ dataDir: dir, account, move, grant, log = console.warn, beforeRename = async () => { }, deps } = {}) {
+    if (isPinnedDir(dir)) return 'pinned';
+    const guard = require('./build/symlinkGuard');
+    const attempts = (readPinOf(dir) || {}).attempts || 0;
+    const fresh = async () => {
+        fs.mkdirSync(dir);
+        pinNewDir(dir, Object.assign({}, deps, { attempts }));
+        if (grant) await grant(dir, account);
+    };
+    if (!fs.existsSync(dir) && !guard.entryIsLink(dir)) {
+        await fresh();
+        return 'pinned';
+    }
+    const legacy = path.join(path.dirname(dir), `data.legacy-${crypto.randomBytes(16).toString('hex')}`);
+    await beforeRename();
+    fs.renameSync(dir, legacy);
+    if (!guard.isPlainDir(legacy)) {
+        // The account emptied it to make it a link: what it removed is gone.
+        guard.removeLink(legacy);
+        log(`[Deploy] ${dir} was a link: removed as one, the new data folder starts empty`);
+        await fresh();
+        return 'pinned';
+    }
+    await fresh();
+    if (grant) await grant(legacy, account);
+    const left = () => fs.readdirSync(legacy);
+    try {
+        await move({ account, from: legacy, to: dir, dropKeep: true });
+    } catch (e) {
+        log(`[Deploy] moving ${legacy} into ${dir} as ${account}: ${e.message}`);
+    }
+    if (!left().length) {
+        fs.rmdirSync(legacy);
+        return 'pinned';
+    }
+    const names = left().slice(0, 5).join(', ');
+    if (attempts >= PIN_CANCELS) {
+        log(`[Deploy] ${dir} pinned; ${names} could not be moved and stay in ${legacy}, for an administrator`);
+        return 'pinned-with-residue';
+    }
+    try {
+        try {
+            await move({ account, from: dir, to: legacy, dropKeep: false });
+        } catch (_) { /* what is left says */ }
+        fs.unlinkSync(path.join(dir, KEEP_FILE));
+        fs.rmdirSync(dir);
+        fs.renameSync(legacy, dir);
+        writePinOf(dir, { ino: null, attempts: attempts + 1 });
+    } catch (e) {
+        throw Object.assign(new Error(`pinning ${dir} failed and could not be undone (${e.code || e.message}): `
+            + `its entries are in ${dir} and ${legacy}, for an administrator`), { code: 'runtime_acl_failed' });
+    }
+    log(`[Deploy] ${dir} not pinned (${attempts + 1} of ${PIN_CANCELS}): ${names} could not be moved by ${account}`);
+    return 'cancelled';
 }
 
 /**
@@ -521,6 +613,7 @@ function allTenants(tenantsRootDir, pathsFor) {
 module.exports = {
     PROJECT_ID_RE, HISTORY_LIMIT,
     deployRoot, projectDir, currentDir, dataDir, ensureDataDir, isPinned, readPin, writePin, pinNewData, KEEP_FILE,
+    isPinnedDir, pinLegacyData, PIN_CANCELS,
     listProjects: readAll, getProject, saveProject, deleteProject, purgeParked, resumePurges, listResidues, idFor,
     addHistory, skipTicks, tenantsWithProjects, allTenants
 };

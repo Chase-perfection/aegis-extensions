@@ -186,6 +186,32 @@ function runAsAccount({ account, target, logDir, timeoutMs = 120000 }, deps = {}
 }
 
 /**
+ * The fixed commands a site account runs to move the entries of one folder
+ * into another, both paths from the environment. Forward drops a
+ * `.aegis-keep` of its own; back leaves the real one where it is, which it
+ * could not move anyway. A move on one volume is a rename: nothing is copied,
+ * and a link is moved as a link. Errors do not stop the rest; the caller
+ * lists what is left.
+ */
+const MOVE_PS = '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command ';
+const MOVE_CMD = MOVE_PS + '"Remove-Item -LiteralPath (Join-Path $env:AEGIS_MOVE_FROM \'.aegis-keep\') -Force -ErrorAction SilentlyContinue; '
+    + 'Get-ChildItem -LiteralPath $env:AEGIS_MOVE_FROM -Force | Move-Item -Destination $env:AEGIS_MOVE_TO -ErrorAction Continue"';
+const MOVE_BACK_CMD = MOVE_PS + '"Get-ChildItem -LiteralPath $env:AEGIS_MOVE_FROM -Force | Where-Object Name -ne \'.aegis-keep\' '
+    + '| Move-Item -Destination $env:AEGIS_MOVE_TO -ErrorAction Continue"';
+
+function moveAsAccount({ account, from, to, dropKeep, logDir, timeoutMs = 300000 }, deps = {}) {
+    for (const p of [from, to]) {
+        if (typeof p !== 'string' || !path.isAbsolute(p) || path.dirname(p) === p || /["%]/.test(p)) {
+            throw new TypeError(`moveAsAccount takes a full path below a parent, not ${JSON.stringify(p)}`);
+        }
+    }
+    return runFixed({
+        account, buildCmd: dropKeep ? MOVE_CMD : MOVE_BACK_CMD,
+        buildEnv: { AEGIS_MOVE_FROM: from, AEGIS_MOVE_TO: to }, logDir, timeoutMs
+    }, deps);
+}
+
+/**
  * The fixed command a build account runs to empty folders of its own and keep
  * each folder: from inside it, `rd /s /q .` removes everything it holds and
  * fails on the folder itself, which is the command's current folder. So the
@@ -248,4 +274,7 @@ async function runFixed({ account, buildCmd, buildEnv, logDir, timeoutMs },
     }
 }
 
-module.exports = { runLauncher, runAsAccount, emptyFolders, buildSafeEnv, SANDBOX_START_EXIT, ACCOUNT_NOT_QUIET_EXIT, PURGE_CMD };
+module.exports = {
+    runLauncher, runAsAccount, emptyFolders, moveAsAccount, buildSafeEnv, SANDBOX_START_EXIT, ACCOUNT_NOT_QUIET_EXIT, PURGE_CMD,
+    MOVE_CMD, MOVE_BACK_CMD
+};

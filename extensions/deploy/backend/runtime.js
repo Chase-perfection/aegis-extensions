@@ -695,6 +695,29 @@ function servedFolder(dir) {
     throw Object.assign(new Error(`${dir} leads outside its project (${real})`), { code: 'runtime_acl_failed' });
 }
 
+/**
+ * A `data` made before the keep file is pinned at a cold start only: during
+ * a push the outgoing version still writes it, and the account could not
+ * move what that version holds open. Pinned at the next cold start, which
+ * every update of Aegis is (the service restarts).
+ */
+async function pinBeforeStart({ dataDir, account, keepPorts }, {
+    pin = require('./projectStore').pinLegacyData,
+    move = require('./build/launcher').moveAsAccount
+} = {}) {
+    if ((keepPorts || []).length) return 'running';
+    const logDir = path.join(path.dirname(dataDir), 'pin-logs');
+    try {
+        return await pin({ dataDir, account, grant: grantData, move: (o) => move(Object.assign({ logDir }, o)) });
+    } catch (e) {
+        // A refusal keepRunning retries, like any other right it could not set.
+        if (!e.code || !/_failed$|_unavailable$/.test(e.code)) {
+            throw Object.assign(new Error(`could not pin ${dataDir}: ${e.message}`), { code: 'runtime_acl_failed' });
+        }
+        throw e;
+    }
+}
+
 async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, proxyKey, keepPorts }) {
     require('./build/hostChecks').assertSafeHost('runtime_acl_failed');
     const secret = machineStore.getBuildAccountSecret(account);
@@ -753,7 +776,10 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
     await grantAccess(real, account);
     if (real !== dir) await grantAccess(dir, account);
     await grantData(homeDir, account);
-    if (dataDir) await grantData(dataDir, account);
+    if (dataDir) {
+        await pinBeforeStart({ dataDir, account, keepPorts });
+        await grantData(dataDir, account);
+    }
 
     // `spawn` and not `execFile`: execFile buffers stdout for a callback and
     // kills the child once maxBuffer fills, and a server logs for as long as it
@@ -772,7 +798,7 @@ async function spawnSandboxed({ dir, account, startCmd, port, env, dataDir, prox
 module.exports = {
     isEnabled, accounts, portFor, targetFor, targetForRequest, isRunning, startedAt, restart, stop, waitStopped, health, waitHealthy,
     versions, isDraining, onSlotFree, reap, DRAIN_IDLE_MS, DRAIN_MAX_MS,
-    accountFor, startProcess, spawnSandboxed, grantAccess, grantData, homeDirFor, prepareRunLog,
+    accountFor, startProcess, spawnSandboxed, grantAccess, grantData, homeDirFor, prepareRunLog, pinBeforeStart,
     HEALTH_TIMEOUT_MS, DRAIN_MS, DEFAULT_RUNTIME_BASE, runtimeBase,
     // Test seam: the flip is about which process the proxy points at, and a
     // test cannot reach that state without starting two of them.
