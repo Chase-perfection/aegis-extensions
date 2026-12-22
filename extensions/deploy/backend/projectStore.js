@@ -461,7 +461,7 @@ const purging = new Set();
  * when the project's processes outlived the wait (left parked, untouched).
  *
  * Nothing is touched before `stopped` settles. Then the folders a site
- * account wrote, `data` and each `run-home\<port>`, are removed as each
+ * account wrote, `data`, `data.legacy-*` and each `run-home\<port>`, are removed as each
  * account holding an explicit entry on them (`runAsAccount`): the backend
  * never walks a tree an account writes, since another project may run as that
  * account by now. One granted to a SID that is not a known account cannot be
@@ -501,6 +501,8 @@ async function purgeParked(parked, deps = {}) {
             const written = [];
             const data = path.join(parked, 'data');
             if (fs.existsSync(data)) written.push(data);
+            // What a pinning could not move: the account still writes there.
+            for (const n of fs.readdirSync(parked)) if (n.startsWith('data.legacy-')) written.push(path.join(parked, n));
             const homes = path.join(parked, 'run-home');
             if (guard.isPlainDir(homes)) for (const n of fs.readdirSync(homes)) written.push(path.join(homes, n));
 
@@ -535,6 +537,11 @@ async function purgeParked(parked, deps = {}) {
             // One no account was ever granted, only SYSTEM wrote: it goes with the rest.
             for (const { dir } of plan.filter((p) => p.accounts.length)) {
                 try {
+                    // The keep file is the one entry its account cannot
+                    // remove. Only in a folder the pin names: while it is
+                    // there the folder cannot be a link, whereas a keep file
+                    // of the account's own proves nothing.
+                    if (isPinnedDir(dir) && fs.readdirSync(dir).length === 1) fs.unlinkSync(path.join(dir, KEEP_FILE));
                     if (fs.existsSync(dir)) fs.rmdirSync(dir);
                 } catch (e) {
                     return leaveResidue(parked, `${dir} is not empty after its accounts removed it (${e.code})`);
