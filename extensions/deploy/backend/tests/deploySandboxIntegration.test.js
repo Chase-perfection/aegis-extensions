@@ -124,6 +124,20 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         }
     });
 
+    // A server whose builds moved to its data root: what the account wrote in
+    // the old place is its own, with the list setup gave it, and goes before
+    // the next build runs.
+    await t.test('a build that moved clears the old place as the account', async () => {
+        const moved = path.join(process.env.ProgramData, `aegis-it-moved-${suffix}`);
+        t.after(() => fs.rmSync(moved, { recursive: true, force: true }));
+        assert.ok(fs.existsSync(path.join(workspaceRoot, account, 'dist', 'who.txt')), 'the last build left nothing to clear');
+        const out = await build(createPool([account]), { workspaceRoot: moved, formerRoot: workspaceRoot });
+        assert.ok(out.toLowerCase().startsWith(moved.toLowerCase()), out);
+        assert.deepStrictEqual(fs.readdirSync(workspaceRoot).filter((n) => n.startsWith(account)), [`${account}.logs`]);
+        // Back to where the other checks build.
+        pwsh(['-File', SETUP, '-AccountNames', account, '-WorkspaceRoot', workspaceRoot]);
+    });
+
     // The runtime launcher, which no test had ever run for real: it shipped on
     // Process.Start with a password and failed on every host with "Accès
     // refusé" (2026-09-30) while the stubbed tests stayed green. The folder is

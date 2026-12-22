@@ -415,6 +415,30 @@ async function emptyAsAccount(dirs, account, { launch, logDir }) {
 }
 
 /**
+ * Clears what `account` left in `formerRoot`, the build folder of a server
+ * whose builds moved to its data root (buildRoot.js). No build empties that
+ * folder any more, and the account still reads it: the next build, of another
+ * organisation maybe, would find the sources of the last one. Emptied by the
+ * account like its other folders, then removed. What cannot be emptied is a
+ * fault of the slot. A link, or a folder above that is one, is not followed.
+ * `<account>.logs` stays: no account opens it.
+ */
+async function clearFormerRoot(formerRoot, account, { launch, logDir }) {
+    if (!formerRoot || !isPlainDir(formerRoot)) return;
+    const dirs = ['', '.home', '.cache'].map((s) => path.join(formerRoot, account + s)).filter((d) => isPlainDir(d));
+    if (!dirs.length) return;
+    await emptyAsAccount(dirs, account, { launch, logDir });
+    for (const dir of dirs) {
+        try {
+            fs.rmdirSync(dir);
+        } catch (e) {
+            // Empty is what matters: the folder itself is tried again next time.
+            console.warn(`[Deploy] ${dir} is empty and could not be removed: ${e.code || e.message}`);
+        }
+    }
+}
+
+/**
  * The logs of one build: a pair of fresh names in `<account>.logs` beside the
  * workspace, a folder only SYSTEM and Administrators open. Never in the
  * workspace, which the account writes (a link there would send SYSTEM's log
@@ -429,7 +453,7 @@ async function openLogs(workspaceRoot, account) {
     return { installLog: path.join(dir, `${id}-install.log`), buildLog: path.join(dir, `${id}-build.log`) };
 }
 
-async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd, outputDir, timeoutMs, runLauncher, signal, buildEnv, scopeWorkspace, endAccount }, say) {
+async function buildOnce(account, { workspaceRoot, formerRoot, staging, installCmd, buildCmd, outputDir, timeoutMs, runLauncher, signal, buildEnv, scopeWorkspace, endAccount }, say) {
     let stopTail = null;
     let logs = null;
     try {
@@ -446,6 +470,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         const cacheDir = plainRoot(`${workspace}.cache`);
         logs = await openLogs(workspaceRoot, account);
         const logDir = path.dirname(logs.installLog);
+        await clearFormerRoot(formerRoot, account, { launch: runLauncher, logDir });
 
         // Wiped first, not after: a crash mid-build leaves a dirty folder
         // rather than an orphaned account, and the NEXT use is what cleans it.
@@ -454,7 +479,7 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
         //
         // Emptied, never removed. The folder carries the ACL that lets this
         // account in, and a folder deleted and made again inherits
-        // ProgramData's instead, so Windows refused to start the build there
+        // its parent's instead, so Windows refused to start the build there
         // ("Access is denied") on every build after the first.
         await emptyAsAccount([workspace, homeDir], account, { launch: runLauncher, logDir });
         // Each list on an empty folder, so it reaches nothing a link points
@@ -547,4 +572,4 @@ async function buildOnce(account, { workspaceRoot, staging, installCmd, buildCmd
     }
 }
 
-module.exports = { buildInSandbox, scopeWorkspace, openLogs, emptyAsAccount, plainRoot };
+module.exports = { buildInSandbox, scopeWorkspace, openLogs, emptyAsAccount, clearFormerRoot, plainRoot };

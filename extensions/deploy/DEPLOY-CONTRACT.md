@@ -621,6 +621,13 @@ there, and a site served from `.` never publishes them. Each build gets a pair
 of fresh names, whatever an earlier build left there is removed first, and the
 pair is removed when the build ends.
 
+`deploy-build` is under the data root (`build/buildRoot.js`), or where
+`AEGIS_BUILD_WORKSPACE_ROOT` says. It used to be in `%ProgramData%\Aegis`
+whatever the data root was. When the two differ, the account empties its folders
+in the old place before its first build or check, and they are removed
+(`builder.clearFormerRoot`): it can still read them, and they hold the sources of
+the last project it built.
+
 A build account gets Modify on its workspace, its profile and its package
 caches (`<account>.cache`), with OWNER RIGHTS limited to Modify, and SYSTEM and Administrators full control. Nothing
 else, nothing inherited. With full control the account could add an entry of

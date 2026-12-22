@@ -21,15 +21,15 @@ const PROBE_TIMEOUT_MS = 30000;
  * `runLauncher` and `scopeWorkspace` are the builder's own, injected the same
  * way, so tests run this with no Windows account.
  */
-async function probeAll({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs = require('fs') }) {
+async function probeAll({ pool, workspaceRoot, formerRoot, runLauncher, scopeWorkspace, endAccount, fs = require('fs') }) {
     const results = [];
     for (const account of pool.slots) {
-        results.push(await probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs, account }));
+        results.push(await probeOne({ pool, workspaceRoot, formerRoot, runLauncher, scopeWorkspace, endAccount, fs, account }));
     }
     return results;
 }
 
-async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, endAccount, fs, account }) {
+async function probeOne({ pool, workspaceRoot, formerRoot, runLauncher, scopeWorkspace, endAccount, fs, account }) {
     // The host may run nothing: no account is borrowed, none is taken out.
     const hostReason = require('./hostChecks').hostFault();
     if (hostReason) return { account, ok: false, error: hostReason };
@@ -54,6 +54,7 @@ async function probeOne({ pool, workspaceRoot, runLauncher, scopeWorkspace, endA
         fs.mkdirSync(workspaceRoot, { recursive: true });
         const workspace = builder.plainRoot(path.join(workspaceRoot, account));
         logs = await builder.openLogs(workspaceRoot, account);
+        await builder.clearFormerRoot(formerRoot, account, { launch: runLauncher, logDir: path.dirname(logs.installLog) });
         // Only when the list is not already exact. Then another account may
         // write the workspace, so the backend does not walk it, not even to
         // look for a link: the account empties it, and the list is set on the

@@ -185,9 +185,11 @@ by a name pattern, so nothing another tool created is touched:
     Windows profiles they left
   - the outbound rules named AegisBuild-<account>-*, and the inbound site rules
     in the 'Aegis Deploy' group (firewall.js)
-  - its folders: ProgramData\Aegis\deploy-build (build workspaces), the data
-    root's deploy (the encrypted machine store) and each tenant's deploy
-    (projects, sites, run logs)
+  - its folders: the data root's deploy-build (build workspaces), and the one
+    in ProgramData\Aegis where they were before they followed the data root,
+    the data root's deploy (the encrypted machine store) and each tenant's
+    deploy (projects, sites, run logs). A build folder an administrator chose
+    (AEGIS_BUILD_WORKSPACE_ROOT) is left: it may hold something else.
 
 A site still running under one of those accounts is stopped first. One that
 cannot be stopped is a refusal and nothing is deleted: removing an account
@@ -195,6 +197,12 @@ whose process is alive leaves an orphan nobody can sign in as to stop.
 The rest is best effort and reported line by line, because a rule that is
 already gone must not make Deploy impossible to delete.
 #>
+function Get-BuildFolder {
+    $folders = @(Join-Path $env:ProgramData 'Aegis\deploy-build')
+    if ($env:AEGIS_DATA_ROOT) { $folders += Join-Path $env:AEGIS_DATA_ROOT 'deploy-build' }
+    return @($folders | Select-Object -Unique)
+}
+
 if ($Phase -eq 'remove') {
     $mark = 'Aegis Deploy build sandbox account*'
     $accounts = @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -like $mark })
@@ -240,7 +248,10 @@ if ($Phase -eq 'remove') {
         catch { $warnings++; Write-Output "Site firewall rules stayed: $($_.Exception.Message)" }
     }
 
-    $folders = @(Join-Path $env:ProgramData 'Aegis\deploy-build')
+    $folders = @(Get-BuildFolder)
+    if ($env:AEGIS_BUILD_WORKSPACE_ROOT) {
+        $warnings++; Write-Output "The build folder $($env:AEGIS_BUILD_WORKSPACE_ROOT) was left: AEGIS_BUILD_WORKSPACE_ROOT chose it."
+    }
     if ($env:AEGIS_DATA_ROOT) {
         $folders += Join-Path $env:AEGIS_DATA_ROOT 'deploy'
         $tenantsRoot = Join-Path $env:AEGIS_DATA_ROOT 'tenants'

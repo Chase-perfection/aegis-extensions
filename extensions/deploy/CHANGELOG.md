@@ -28,6 +28,13 @@ Breaking changes:
 
 Other changes:
 
+- Builds happen in `deploy-build` under the data root (`AEGIS_DATA_ROOT`),
+  not always in `%ProgramData%\Aegis\deploy-build`. Nothing changes on a
+  server that keeps the default data root. On the others, each build account
+  empties the folders it had in the old place, once, before its next build, and
+  they are removed; the package caches are downloaded again. A folder that
+  cannot be emptied takes the account out of service, and the host health names
+  it. Deleting Deploy removes both places.
 - Security: a site account holds rights on one project at a time. Before it
   starts another project, of another organisation maybe, its rights on the
   first are taken back and the files it wrote there are given to the service;

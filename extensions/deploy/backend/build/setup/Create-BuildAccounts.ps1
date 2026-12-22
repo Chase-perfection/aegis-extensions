@@ -27,7 +27,8 @@ Examples:
 [CmdletBinding()]
 param(
     [string[]]$AccountNames = @('aegis-build-01', 'aegis-build-02', 'aegis-build-03'),
-    [string]$WorkspaceRoot = (Join-Path $env:ProgramData 'Aegis\deploy-build'),
+    # Empty means "where the backend builds": see Get-BuildWorkspaceRoot.
+    [string]$WorkspaceRoot = '',
     [string[]]$DomainSubnets = @(),  # e.g. '10.0.0.0/8' -- pass the AD subnet(s) explicitly, this script does not guess them
 
     # Grant the accounts read+execute on a machine-wide Python, so a project
@@ -40,6 +41,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+<# The folder the backend builds in. Same rule as workspaceRoot() in build/buildRoot.js: change one, change the other. #>
+function Get-BuildWorkspaceRoot {
+    if ($env:AEGIS_BUILD_WORKSPACE_ROOT) { return $env:AEGIS_BUILD_WORKSPACE_ROOT }
+    if ($env:AEGIS_DATA_ROOT) { return Join-Path $env:AEGIS_DATA_ROOT 'deploy-build' }
+    return Join-Path $env:ProgramData 'Aegis\deploy-build'
+}
+if (-not $WorkspaceRoot) { $WorkspaceRoot = Get-BuildWorkspaceRoot }
+
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     throw "node is not on PATH -- run this from a shell where the Aegis backend's Node is reachable"
 }
@@ -313,7 +323,7 @@ foreach ($name in $AccountNames) {
 
     New-Item -ItemType Directory -Path $workspace -Force | Out-Null
     $acl = Get-Acl $workspace
-    $acl.SetAccessRuleProtection($true, $false)   # stop inheriting from ProgramData
+    $acl.SetAccessRuleProtection($true, $false)   # stop inheriting from the parent
     # Explicit rules only, read as SIDs: asking for names would translate each
     # one, and the inherited ones go with the protection flag above anyway.
     $acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |

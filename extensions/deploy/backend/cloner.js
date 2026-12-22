@@ -299,6 +299,7 @@ function assertServableAsIs(dir) {
 
 const accountPool = require('./build/accountPool');
 const { buildInSandbox, scopeWorkspace } = require('./build/builder');
+const buildRoot = require('./build/buildRoot');
 const { runLauncher } = require('./build/launcher');
 const { probeAll } = require('./build/sandboxProbe');
 const { endAccount } = require('./build/endAccount');
@@ -308,12 +309,6 @@ const accessPolicy = require('./accessPolicy');
 const manifestLive = require('./manifestLive');
 const deployManifest = require('./deployManifest');
 const siteNeeds = require('./siteNeeds');
-
-/** Where sandboxed builds happen -- fixed, machine-level, not tenant-scoped. See the design doc's "Sandbox identity" section for why. */
-function buildWorkspaceRoot() {
-    return process.env.AEGIS_BUILD_WORKSPACE_ROOT ||
-        (process.env.ProgramData ? require('path').join(process.env.ProgramData, 'Aegis', 'deploy-build') : '/var/lib/aegis/deploy-build');
-}
 
 let probing = null;
 
@@ -327,7 +322,8 @@ function probeSandbox() {
     if (!probing) {
         probing = probeAll({
             pool: accountPool.defaultPool,
-            workspaceRoot: buildWorkspaceRoot(),
+            workspaceRoot: buildRoot.workspaceRoot(),
+            formerRoot: buildRoot.formerRoot(),
             runLauncher,
             scopeWorkspace,
             endAccount
@@ -339,7 +335,8 @@ function probeSandbox() {
 async function defaultBuild({ staging, installCmd, buildCmd, outputDir, buildEnv, report, signal }) {
     return buildInSandbox({
         pool: accountPool.defaultPool,
-        workspaceRoot: buildWorkspaceRoot(),
+        workspaceRoot: buildRoot.workspaceRoot(),
+        formerRoot: buildRoot.formerRoot(),
         staging, installCmd, buildCmd, outputDir, buildEnv,
         timeoutMs: Number(process.env.AEGIS_BUILD_TIMEOUT_MS) || 10 * 60 * 1000,
         runLauncher,
@@ -479,9 +476,9 @@ async function cloneToCurrent(args) {
                 buildEnv: buildEnvFor ? buildEnvFor(head) : undefined,
                 report: say, signal
             });
-            // Copied rather than renamed: the sandbox workspace lives under
-            // ProgramData, not necessarily the same volume as the tenant's
-            // data root, and a cross-volume rename throws EXDEV. Copying into
+            // Copied rather than renamed: the sandbox workspace can be on
+            // another volume than the tenant's folder (buildRoot.js), and a
+            // cross-volume rename throws EXDEV. Copying into
             // a scratch folder on currentDir's own volume keeps the final
             // swap below an atomic same-volume rename, same as the no-build
             // path already relies on. Asynchronous: with node_modules this is
