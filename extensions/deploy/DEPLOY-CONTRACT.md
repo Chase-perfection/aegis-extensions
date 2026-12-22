@@ -207,7 +207,7 @@ hand again (same App id, a new private key).
 ## The card thumbnail
 
 After every deployment, promote and rollback, Aegis loads the site once in a
-headless Chromium and writes a PNG to the project's data folder. The project
+headless Chromium and writes a PNG to the project's `shots` folder. The project
 card shows it; a project with no capture keeps a plain grey plate.
 
 What it photographs is whatever the site answers with, and that includes a
@@ -1666,7 +1666,10 @@ Under the tenant's deploy folder, one folder per project:
 | Path under `tenants/<slug>/deploy/sites/<project>/` | What it is | The runtime account may |
 |---|---|---|
 | `current/` | The published version: the repository after install and build. For a process, a junction onto `releases/<sha>`, the start command's working directory | Read and execute, never write: a process that can rewrite what it serves can serve something nobody deployed |
-| `data/` | `AEGIS_DATA_DIR`. Kept across deployments, rollbacks and promotes. `dbFile` lives here | Modify |
+| `data/` | `AEGIS_DATA_DIR`. Kept across deployments, rollbacks and promotes. `dbFile` lives here. It holds `.aegis-keep`, which only SYSTEM and Administrators open: the folder is never empty, so the account cannot make it a link. Aegis checks the folder, the database and its `-journal`, `-wal` and `-shm` files are plain before it opens them | Modify, except `.aegis-keep` |
+| `data.pin.json` | Which `data` folder holds the keep file, by file id | Nothing |
+| `data.legacy-<hex>/` | Only after an update: what the account could not move out of a `data` made before the keep file. Never walked by Aegis; an administrator empties it | What it had |
+| `shots/` | The card thumbnail | Nothing |
 | `run-home/<port>/` | The process's own profile: `TEMP`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`. One per internal port, because the outgoing and incoming versions of a push run side by side. Aegis makes `Temp` and `AppData` in a new home before the account has a right on it; when they are missing, the start command makes them again, as the account | Modify |
 | `run-logs/<port>.log` | The application's output, one file per internal port. The logs of ports no version runs on any more are removed at the next start | Nothing |
 | `releases/<sha>/` | The versions kept for a rollback. For a project served by a process, also the folder its process runs in | Read and execute on the one it runs from |
@@ -1677,6 +1680,12 @@ folder alone and never by walking its tree: inheritance carries the entry to
 what is inside, and a junction inside is never followed. None of
 them is for an operator to set by hand, and a folder replaced by a publish gets
 its grant back on the next start.
+
+Links. A folder above these, under the data root, that is a junction, a mount
+point or a symbolic link stops the start and the build: the host is at fault,
+not the project. The data root itself may be a junction. A host with Windows
+Developer Mode on runs no site and no build, since any account there may make
+a symbolic link.
 
 On each folder above these, up to the data root, the account gets one more
 entry: traverse, read attributes and synchronize (`(X,RA,S)`), on that folder

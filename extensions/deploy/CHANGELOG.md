@@ -4,6 +4,32 @@ Clones a git branch and serves it as a site, with an optional sandboxed build.
 
 ## Unreleased
 
+Breaking changes:
+
+- `AEGIS_DATA_DIR` holds a file `.aegis-keep` an application can neither read,
+  delete nor rename: it keeps the folder from ever being empty, so the site
+  account cannot turn it into a link. An application that walks this folder to
+  delete or copy everything must skip names starting with a dot, or this one.
+- At the first start after the update, each site's `data` folder is made
+  again and its content moved into it by the site's own account. Nothing is
+  copied. A file the account cannot move puts the old folder back, twice at
+  most; after that the site starts without it, the file stays in
+  `data.legacy-<hex>` beside `data`, and the log names it.
+- Site previews are in `sites\<id>\shots`. The old `data\preview.png` is no
+  longer read; the preview is taken again at the next deployment.
+- Windows Developer Mode, which lets any account make a symbolic link, stops
+  sites and builds. The host health names it.
+
+Other changes:
+
+- Security: a folder above a site's or a build's folders, under the data
+  root, is checked by its real path before the account gets its traverse
+  entry, so a mount point is refused like a junction. Such a refusal is a
+  fault of the host: no build account is taken out of service. A data root
+  that is itself a junction still works.
+- Security: reading project files, the storage copy and migrations check that
+  `data` is a plain folder and that the database and its three side files are
+  plain files, by the folder's own listing, before the service opens them.
 - Security: when a build account's folder does not hold its exact access list
   (the first build after an update), the list is set on a new, empty folder.
   The old one is renamed `deploy-build\.residue-<hex>` and removed if empty;
