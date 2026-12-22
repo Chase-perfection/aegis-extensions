@@ -310,14 +310,15 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.deepStrictEqual(fs.readdirSync(path.join(base, 'purge-logs')), []);
     });
 
+    /** How many processes run as the account, counted apart from the code under test. */
+    const alive = () => pwsh(['-Command', '(Get-Process -IncludeUserName).UserName'])
+        .split(/\r?\n/).filter((name) => name.trim().toLowerCase().endsWith(`\\${account}`)).length;
+
     // A build that starts a process through WMI, outside its Job. Whether it
     // lives is a fact of the log; that nothing is left of it is the test. A
     // scheduled task and a BITS transfer were tried too: Windows denies both
     // to the account.
     await t.test('what a build starts outside its Job is ended before its output is read', async (st) => {
-        const count = () => pwsh(['-Command',
-            `@(Get-Process -IncludeUserName | Where-Object UserName -like '*\\${account}').Count; `
-            + `@(Get-ScheduledTask | Where-Object { $_.Principal.UserId -like '*${account}' }).Count`]).trim().split(/\r?\n/).map(Number);
         const dir = staging();
         fs.writeFileSync(path.join(dir, 'build.cmd'), [
             '@echo off', 'mkdir dist', '>dist\\index.html echo ok',
@@ -328,15 +329,15 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         // Without the check first, so the log says what escapes at all.
         await build(createPool([account]), { staging: dir, buildCmd: 'build.cmd', endAccount: undefined });
         st.diagnostic(`[sandbox-fact] outside the job: ${JSON.stringify(consoleLog.split(/\r?\n/).filter((l) => l.trim()))}`);
-        st.diagnostic(`[sandbox-fact] left after the build (processes, tasks): ${JSON.stringify(count())}`);
+        st.diagnostic(`[sandbox-fact] processes left after the build: ${alive()}`);
         const ended = await endAccount(account, { log: (l) => st.diagnostic(l) });
         const at = Date.now();
         assert.strictEqual(await endAccount(account), 0, 'found something again');
         st.diagnostic(`[sandbox-fact] a check that finds nothing: ${Date.now() - at} ms`);
         st.diagnostic(`[sandbox-fact] ended: ${ended}`);
-        assert.deepStrictEqual(count(), [0, 0]);
+        assert.strictEqual(alive(), 0);
         await build(createPool([account]), { staging: dir, buildCmd: 'build.cmd' });
-        assert.deepStrictEqual(count(), [0, 0], 'something of the build outlived it');
+        assert.strictEqual(alive(), 0, 'something of the build outlived it');
         await assert.rejects(endAccount('aegis-no-such'), (e) => e.sandboxStart === true && !e.hostFault);
     });
 
@@ -349,8 +350,6 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         execFileSync('schtasks', ['/create', '/tn', name, '/sc', 'once', '/st', '23:59', '/tr', 'ping -n 600 127.0.0.1',
             '/ru', account, '/rp', machineStore.getBuildAccountSecret(account), '/f'], { stdio: 'ignore' });
         execFileSync('schtasks', ['/run', '/tn', name], { stdio: 'ignore' });
-        const alive = () => Number(pwsh(['-Command',
-            `@(Get-Process -IncludeUserName | Where-Object UserName -like '*\\${account}').Count`]).trim());
         const until = Date.now() + 15000;
         while (!alive() && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
         assert.ok(alive() >= 1, 'the task started nothing: this test would prove nothing');
