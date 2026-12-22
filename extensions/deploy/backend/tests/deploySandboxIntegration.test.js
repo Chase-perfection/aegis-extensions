@@ -369,6 +369,19 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.strictEqual(fs.readFileSync(path.join(data2, 'uploads', 'b.png'), 'utf8'), 'b');
         assert.deepStrictEqual(fs.readdirSync(path.join(site, 'p2')).filter((n) => n.startsWith('data.legacy-')), []);
         assert.ok(lines.some((l) => l.includes('stuck.db')), lines.join('\n'));
+
+        // A deleted project with a pinned data folder leaves nothing behind.
+        const parked = path.join(site, '.deleted-' + 'c'.repeat(32));
+        const data3 = path.join(parked, 'data');
+        fs.mkdirSync(parked);
+        assert.strictEqual(await projectStore.pinLegacyData({ dataDir: data3, account, grant: runtime.grantData, move: async () => { } }), 'pinned');
+        fs.writeFileSync(path.join(data3, 'app.db'), 'db');
+        const aside = path.join(parked, 'data.legacy-' + 'd'.repeat(32));
+        fs.mkdirSync(aside);
+        fs.writeFileSync(path.join(aside, 'old.db'), 'old');
+        await runtime.grantData(aside, account);
+        assert.deepStrictEqual(await projectStore.purgeParked(parked, { accounts: () => [account] }), { removed: true });
+        assert.strictEqual(fs.existsSync(parked), false);
     });
 
     await t.test('a wrong stored password fails as the sandbox, names the Windows error, and takes the slot out', async () => {

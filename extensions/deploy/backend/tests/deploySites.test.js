@@ -294,6 +294,44 @@ test('a parked project: what the site account wrote is removed as that account, 
     assert.deepStrictEqual(fs.readdirSync(sites), []);
 });
 
+// The account cannot remove the keep file of a pinned data folder, nor may
+// the backend walk what an update left aside: the account writes there too.
+test('a pinned data folder and a legacy one left aside are removed as the account, the keep file by the backend', async () => {
+    const { tenantPaths, dir, sites } = tenantWith('pinned');
+    const data = path.join(dir, 'data');
+    fs.writeFileSync(path.join(data, '.aegis-keep'), '');
+    fs.writeFileSync(path.join(dir, 'data.pin.json'), JSON.stringify({ ino: String(fs.lstatSync(data, { bigint: true }).ino), attempts: 0 }));
+    const aside = 'data.legacy-' + 'b'.repeat(32);
+    fs.mkdirSync(path.join(dir, aside));
+    fs.writeFileSync(path.join(dir, aside, 'stuck.db'), 's');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'pinned', { purge: (p) => { parked = p; } });
+    const ran = [];
+    const deps = purgeDeps({
+        acl: fakeAcl({ data: [RUN_A], 3200: [RUN_A], [aside]: [RUN_A] }),
+        runAs: async ({ account, target }) => {
+            ran.push([account, path.basename(target)]);
+            for (const n of fs.readdirSync(target)) if (n !== '.aegis-keep') fs.rmSync(path.join(target, n), { recursive: true });
+            if (!fs.readdirSync(target).length) fs.rmdirSync(target);
+        }
+    });
+    assert.deepStrictEqual(await projectStore.purgeParked(parked, deps), { removed: true });
+    assert.deepStrictEqual(ran.sort(), [['run-a', '3200'], ['run-a', 'data'], ['run-a', aside]]);
+    assert.deepStrictEqual(fs.readdirSync(sites), []);
+});
+
+test('a keep file in a data folder that is not pinned is the account\'s: the backend does not remove it', async () => {
+    const { tenantPaths, dir } = tenantWith('fake-keep');
+    fs.writeFileSync(path.join(dir, 'data', '.aegis-keep'), 'mine');
+    let parked = null;
+    projectStore.deleteProject(tenantPaths, 'fake-keep', { purge: (p) => { parked = p; } });
+    const r = await projectStore.purgeParked(parked, purgeDeps({
+        runAs: async ({ target }) => { for (const n of fs.readdirSync(target)) if (n !== '.aegis-keep') fs.rmSync(path.join(target, n), { recursive: true }); }
+    }));
+    assert.ok(r.residue, JSON.stringify(r));
+    assert.ok(fs.existsSync(path.join(r.residue, 'data', '.aegis-keep')));
+});
+
 test('nothing parked is touched before the project processes have exited', async () => {
     const { tenantPaths } = tenantWith('slow');
     let parked = null;
