@@ -437,6 +437,41 @@ test('the real sandbox', { skip, timeout: 600000 }, async (t) => {
         assert.strictEqual(fs.existsSync(parked), false);
     });
 
+    // What makes taking back a folder's entry not enough: the account owns what
+    // it wrote there, and reaches it by its full path.
+    await t.test('an account released from a project no longer opens a file it wrote there', async (st) => {
+        const runtime = require('../runtime');
+        const projectStore = require('../projectStore');
+        const siteAccounts = require('../siteAccounts');
+        const H = require('./helpers/reparse');
+        const site = path.join(process.env.ProgramData, `aegis-it-left-${suffix}`);
+        const data = path.join(site, 'data');
+        const logs = path.join(site, 'it-logs');
+        st.after(() => H.removeNoFollow(site));
+        fs.mkdirSync(logs, { recursive: true });
+        await projectStore.pinLegacyData({ dataDir: data, account, grant: runtime.grantData, move: async () => { } });
+        const as = (buildCmd) => runLauncher({
+            workspace: path.join(process.env.SystemRoot, 'System32'), account, installCmd: '', buildCmd, timeoutMs: 60000,
+            buildEnv: { IT_FILE: path.join(data, 'own.txt') }, installLog: path.join(logs, 'i.log'), buildLog: path.join(logs, 'b.log')
+        }).then(() => true, (e) => { if (e.sandboxStart) throw e; return false; });
+        assert.ok(await as('echo secret>"%IT_FILE%"'), 'the account could not write its data');
+        const sid = await require('../ancestorAcl').accountSid(account);
+        execFileSync('icacls', [data, '/remove', `*${sid}`, '/L', '/Q']);
+        assert.strictEqual(await as('type "%IT_FILE%"'), false);
+        const back = await as(`icacls "%IT_FILE%" /grant "${account}:F" && type "%IT_FILE%"`);
+        st.diagnostic(`[sandbox-fact] the owner opens its file again with the folder's entry gone: ${back}`);
+
+        await runtime.grantData(data, account);
+        await siteAccounts.release(site, sid);
+        assert.strictEqual(await as('type "%IT_FILE%"'), false, 'it still reads the file');
+        assert.strictEqual(await as(`icacls "%IT_FILE%" /grant "${account}:F"`), false, 'it still owns the file');
+        assert.strictEqual(await as('echo x>"%IT_FILE%.new"'), false, 'it still writes in the folder');
+        assert.strictEqual(fs.readFileSync(path.join(data, 'own.txt'), 'utf8').trim(), 'secret');
+        // The next account of the project, this one again here, works on it.
+        await runtime.grantData(data, account);
+        assert.ok(await as('echo more>>"%IT_FILE%"'), 'the next account cannot write what the last one left');
+    });
+
     await t.test('a wrong stored password fails as the sandbox, names the Windows error, and takes the slot out', async () => {
         const good = machineStore.getBuildAccountSecret(account);
         machineStore.saveBuildAccountSecret(account, `Wrong-${crypto.randomBytes(8).toString('hex')}-9!`);

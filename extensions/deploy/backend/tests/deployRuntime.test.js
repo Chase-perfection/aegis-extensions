@@ -23,6 +23,8 @@ const test = require('node:test');
 require('../build/hostChecks').setReader(() => '');
 // What still runs as an account is asked to the machine (deployEndAccount.test.js).
 require('../build/endAccount').setRunner(async () => 'left 0 0 0 ended 0');
+// Whose rights are taken back from which project: deploySiteAccounts.test.js.
+require('../siteAccounts').claim = async () => { };
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
