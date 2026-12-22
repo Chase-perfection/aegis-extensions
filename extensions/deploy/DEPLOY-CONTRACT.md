@@ -1670,6 +1670,7 @@ Under the tenant's deploy folder, one folder per project:
 | `data.pin.json` | Which `data` folder holds the keep file, by file id | Nothing |
 | `data.legacy-<hex>/` | Only after an update: what the account could not move out of a `data` made before the keep file. Never walked by Aegis; an administrator empties it | What it had |
 | `shots/` | The card thumbnail | Nothing |
+| `pin-logs/` | The logs of the account moving a legacy `data`, removed after each move | Nothing |
 | `run-home/<port>/` | The process's own profile: `TEMP`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`. One per internal port, because the outgoing and incoming versions of a push run side by side. Aegis makes `Temp` and `AppData` in a new home before the account has a right on it; when they are missing, the start command makes them again, as the account | Modify |
 | `run-logs/<port>.log` | The application's output, one file per internal port. The logs of ports no version runs on any more are removed at the next start | Nothing |
 | `releases/<sha>/` | The versions kept for a rollback. For a project served by a process, also the folder its process runs in | Read and execute on the one it runs from |

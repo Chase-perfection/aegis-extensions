@@ -179,9 +179,11 @@ const PIN_CANCELS = 2;
  *    pinned folder is kept and what stayed behind is left in
  *    `data.legacy-*`, never walked.
  *
- * Returns 'pinned', 'cancelled' or 'pinned-with-residue'.
+ * Returns 'pinned', 'cancelled', 'pinned-with-residue', 'busy' (in use: the
+ * next cold start tries) or 'left' (a folder aside from an earlier attempt
+ * waits for an administrator).
  */
-async function pinLegacyData({ dataDir: dir, account, move, grant, log = console.warn, beforeRename = async () => { }, deps } = {}) {
+async function pinLegacyData({ dataDir: dir, account, move, grant, log = console.warn, beforeRename = async () => { }, rename = fs.renameSync, deps } = {}) {
     if (isPinnedDir(dir)) return 'pinned';
     const guard = require('./build/symlinkGuard');
     const attempts = (readPinOf(dir) || {}).attempts || 0;
@@ -194,9 +196,26 @@ async function pinLegacyData({ dataDir: dir, account, move, grant, log = console
         await fresh();
         return 'pinned';
     }
+    // A folder aside from an earlier attempt is an administrator's: moving
+    // again would leave it behind unnamed.
+    const aside = fs.readdirSync(path.dirname(dir)).filter((n) => n.startsWith('data.legacy-'));
+    if (aside.length && attempts < PIN_CANCELS) {
+        log(`[Deploy] ${dir} not pinned: ${aside.join(', ')} is still beside it, for an administrator`);
+        return 'left';
+    }
     const legacy = path.join(path.dirname(dir), `data.legacy-${crypto.randomBytes(16).toString('hex')}`);
     await beforeRename();
-    fs.renameSync(dir, legacy);
+    try {
+        rename(dir, legacy);
+    } catch (e) {
+        // A file in it still open (a version being stopped): not now. The
+        // site starts unpinned, as during a push; the next cold start tries.
+        if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) {
+            log(`[Deploy] ${dir} not pinned now, it is in use (${e.code}): next cold start`);
+            return 'busy';
+        }
+        throw e;
+    }
     if (!guard.isPlainDir(legacy)) {
         // The account emptied it to make it a link: what it removed is gone.
         guard.removeLink(legacy);
